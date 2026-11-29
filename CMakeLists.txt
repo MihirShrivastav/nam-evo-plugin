@@ -82,6 +82,7 @@ add_library(nam_evo_core STATIC
   Source/core/Types.h
   Source/core/SpscQueue.h
   Source/core/Biquad.h
+  Source/core/DelayLine.h
   Source/core/Fft.h
   Source/core/WavLoader.h
   Source/core/WavLoader.cpp
@@ -91,6 +92,10 @@ add_library(nam_evo_core STATIC
   Source/core/IrBlock.cpp
   Source/core/NamBlock.h
   Source/core/NamBlock.cpp
+  Source/core/PhaseAligner.h
+  Source/core/PhaseAligner.cpp
+  Source/core/SignalGraph.h
+  Source/core/SignalGraph.cpp
   Source/core/RigEngine.h
   Source/core/RigEngine.cpp
 )

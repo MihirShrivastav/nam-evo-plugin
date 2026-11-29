@@ -8,11 +8,14 @@
 #include <namturbo/namturbo.h>
 
 #include "core/Biquad.h"
+#include "core/DelayLine.h"
 #include "core/Fft.h"
 #include "core/IrBlock.h"
 #include "core/IrConvolver.h"
 #include "core/NamBlock.h"
+#include "core/PhaseAligner.h"
 #include "core/RigEngine.h"
+#include "core/SignalGraph.h"
 #include "core/SpscQueue.h"
 #include "core/Types.h"
 #include "core/Version.h"
@@ -342,10 +345,217 @@ void test_engine_passthrough()
   }
   check(exact, "stereo pass-through preserves samples bit-for-bit");
 }
+
+void test_crossover_split_flat()
+{
+  SignalGraph g;
+  g.prepare(48000.0, 256);
+  SplitParams sp{};
+  sp.mode = SplitMode::Crossover;
+  sp.crossover_hz = 300.0f;
+  g.set_split_params(sp);
+
+  const double freqs[] = {60.0, 300.0, 1200.0, 6000.0};
+  for (double f : freqs)
+  {
+    g.reset();
+    double in_sq = 0.0, out_sq = 0.0;
+    std::vector<float> in(256), out_l(256), out_r(256);
+    for (int blk = 0; blk < 20; ++blk)
+    {
+      for (int i = 0; i < 256; ++i)
+        in[static_cast<std::size_t>(i)] = static_cast<float>(std::sin(2.0 * kPi * f * (blk * 256 + i) / 48000.0));
+      g.process(in.data(), in.data(), out_l.data(), out_r.data(), 256);
+      if (blk >= 10)
+      {
+        for (int i = 0; i < 256; ++i)
+        {
+          in_sq += static_cast<double>(in[static_cast<std::size_t>(i)]) * in[static_cast<std::size_t>(i)];
+          out_sq += static_cast<double>(out_l[static_cast<std::size_t>(i)]) * out_l[static_cast<std::size_t>(i)];
+        }
+      }
+    }
+    const double diff_db = 10.0 * std::log10(out_sq / in_sq);
+    check(std::abs(diff_db) < 0.05, "SignalGraph Crossover split sums flat within 0.05 dB");
+  }
+}
+
+void test_merge_pan_and_solo_mute()
+{
+  SignalGraph g;
+  g.prepare(48000.0, 128);
+  SplitParams sp{};
+  sp.mode = SplitMode::StereoLR;
+  g.set_split_params(sp);
+
+  MergeParams mp{};
+  mp.pan_a = -1.0f; // hard left
+  mp.pan_b = +1.0f; // hard right
+  mp.solo_a = true;
+  g.set_merge_params(mp);
+  g.reset();
+
+  std::vector<float> in_l(128, 0.5f), in_r(128, 0.25f), out_l(128, 0.0f), out_r(128, 0.0f);
+  g.process(in_l.data(), in_r.data(), out_l.data(), out_r.data(), 128);
+  check(std::abs(out_l[64] - 0.5f) < 1e-4f && std::abs(out_r[64]) < 1e-4f,
+        "Merge hard-pan + solo_a isolates Path A on Left only");
+}
+
+void test_phase_aligner_recovery()
+{
+  // Build a broadband guitar-like test signal, then create B = -delay(A, +1.37 ms).
+  constexpr double kSr = 48000.0;
+  constexpr int kN = 14400; // 300 ms
+  constexpr float kDelayMs = 1.37f;
+  const float delay_samples = static_cast<float>(kDelayMs * 0.001 * kSr);
+
+  DelayLine dl;
+  dl.prepare(512);
+  std::vector<float> a(kN), b(kN);
+  for (int i = 0; i < kN; ++i)
+  {
+    const double t = static_cast<double>(i) / kSr;
+    const float x = static_cast<float>(
+        0.5 * std::sin(2.0 * kPi * 110.0 * t) +
+        0.4 * std::sin(2.0 * kPi * 246.94 * t) +
+        0.3 * std::sin(2.0 * kPi * 440.0 * t) +
+        0.2 * std::sin(2.0 * kPi * 880.0 * t));
+    a[static_cast<std::size_t>(i)] = x;
+    b[static_cast<std::size_t>(i)] = -dl.process_fractional(x, delay_samples);
+  }
+
+  const auto res = PhaseAligner::analyze_pair(a.data(), b.data(), kN, kSr, 5.0f, true);
+  check(res.valid, "PhaseAligner returns valid result");
+  check(res.invert_polarity, "PhaseAligner detects polarity inversion");
+  check(!res.delay_on_b, "PhaseAligner places delay on Path A because Path B lags behind A");
+  check(std::abs(res.delay_ms - kDelayMs) < 0.05f, "PhaseAligner recovers fractional delay within 0.05 ms");
+  check(res.after_corr > 0.99f, "PhaseAligner achieves > 0.99 post-alignment correlation");
+}
+
+void test_live_phase_capture_and_correlation()
+{
+  SignalGraph g;
+  g.prepare(48000.0, 256);
+  SplitParams sp{};
+  sp.mode = SplitMode::Y;
+  g.set_split_params(sp);
+
+  // Put a delta IR on Path A (0 delay) and a 1.25 ms delayed + inverted delta IR on Path B.
+  const float delta[1] = {1.0f};
+  auto prep = IrConvolver::prepare_ir(delta, 1);
+
+  auto& sA = g.slot(0, 0);
+  sA.enabled = true;
+  sA.kind = BlockKind::Ir;
+  sA.ir.set_ir(prep, false);
+
+  auto& sB = g.slot(1, 0);
+  sB.enabled = true;
+  sB.kind = BlockKind::Ir;
+  sB.ir.set_ir(prep, false);
+  IrParams irp{};
+  irp.delay_ms = 1.25f;
+  irp.polarity_invert = true;
+  sB.ir.set_params(irp);
+  g.reset();
+
+  // Drive a guitar-band signal and arm PhaseCaptureBuffer.
+  check(g.phase_capture().arm(), "PhaseCaptureBuffer arms cleanly");
+  std::vector<float> in(256), out_l(256), out_r(256);
+  int sample_idx = 0;
+  for (int blk = 0; blk < 80; ++blk)
+  {
+    for (int i = 0; i < 256; ++i, ++sample_idx)
+    {
+      const double t = static_cast<double>(sample_idx) / 48000.0;
+      in[static_cast<std::size_t>(i)] = static_cast<float>(
+          0.5 * std::sin(2.0 * kPi * 146.83 * t) +
+          0.4 * std::sin(2.0 * kPi * 329.63 * t) +
+          0.3 * std::sin(2.0 * kPi * 659.25 * t));
+    }
+    g.process(in.data(), in.data(), out_l.data(), out_r.data(), 256);
+  }
+
+  check(g.phase_capture().state() == PhaseCaptureBuffer::State::Ready,
+        "PhaseCaptureBuffer reaches Ready state after 300 ms");
+  const float corr_before = g.phase_correlation();
+
+  const auto res = PhaseAligner::analyze_pair(
+      g.phase_capture().buffer_a().data(),
+      g.phase_capture().buffer_b().data(),
+      g.phase_capture().captured_samples(),
+      g.phase_capture().sample_rate(),
+      5.0f, true);
+  g.phase_capture().reset_to_idle();
+
+  check(res.valid && res.invert_polarity && std::abs(res.delay_ms - 1.25f) < 0.05f,
+        "Live phase capture recovers 1.25 ms + polarity flip");
+
+  // Apply alignment to Merge node and verify live CorrelationMeter rises > 0.98.
+  MergeParams mp = g.merge_params();
+  mp.apply_alignment(res);
+  g.set_merge_params(mp);
+  g.reset();
+
+  for (int blk = 0; blk < 80; ++blk)
+  {
+    for (int i = 0; i < 256; ++i, ++sample_idx)
+    {
+      const double t = static_cast<double>(sample_idx) / 48000.0;
+      in[static_cast<std::size_t>(i)] = static_cast<float>(
+          0.5 * std::sin(2.0 * kPi * 146.83 * t) +
+          0.4 * std::sin(2.0 * kPi * 329.63 * t) +
+          0.3 * std::sin(2.0 * kPi * 659.25 * t));
+    }
+    g.process(in.data(), in.data(), out_l.data(), out_r.data(), 256);
+  }
+  const float corr_after = g.phase_correlation();
+  check(corr_after > 0.98f && corr_after > corr_before + 0.3f,
+        "Live CorrelationMeter jumps to > 0.98 after applying Auto Phase Align");
+}
+
+void test_pdc_alignment(const char* model_path)
+{
+  if (!model_path || !std::filesystem::exists(model_path) || !namturbo::check_cpu().supported)
+    return;
+
+  auto model = namturbo::Model::load(model_path);
+  SignalGraph g;
+  g.prepare(48000.0, 256);
+
+  SplitParams sp{};
+  sp.mode = SplitMode::Y;
+  g.set_split_params(sp);
+
+  // Path A: NAM with 4x Oversampling (71 samples latency). Path B: clean unity (0 latency).
+  auto& sA = g.slot(0, 0);
+  sA.enabled = true;
+  sA.kind = BlockKind::Nam;
+  sA.nam.set_model(model, namturbo::Oversampling::X4, QualityMode::Lite);
+
+  const int expected_lat = sA.nam.latency_samples();
+  check(expected_lat > 0, "4x OS NAM block reports positive latency");
+  check(g.total_latency_samples() == expected_lat, "SignalGraph reports max(latA, latB) latency");
+
+  // Solo Path B (the 0-latency path) and send an impulse: PDC must delay Path B to exact expected_lat!
+  MergeParams mp{};
+  mp.solo_b = true;
+  g.set_merge_params(mp);
+  g.reset();
+
+  std::vector<float> in(256, 0.0f), out_l(256, 0.0f), out_r(256, 0.0f);
+  in[0] = 1.0f;
+  g.process(in.data(), in.data(), out_l.data(), out_r.data(), 256);
+
+  check(std::abs(out_l[static_cast<std::size_t>(expected_lat)] - 1.0f) < 1e-6f,
+        "Automatic PDC delays shorter Path B by exact Path A 4x-OS latency");
+  check(std::abs(out_l[0]) < 1e-6f, "Automatic PDC zeroes unaligned sample 0 on shorter path");
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
+  const char* model_path = argc > 1 ? argv[1] : nullptr;
   test_version_and_runtime_linkage();
   test_spsc_queue();
   test_biquad_and_lr4();
@@ -353,8 +563,13 @@ int main(int argc, char** argv)
   test_wav_loader_and_resampler();
   test_ir_convolver_exactness();
   test_ir_block_controls();
-  test_nam_block_real_model(argc > 1 ? argv[1] : nullptr);
+  test_nam_block_real_model(model_path);
   test_engine_passthrough();
+  test_crossover_split_flat();
+  test_merge_pan_and_solo_mute();
+  test_phase_aligner_recovery();
+  test_live_phase_capture_and_correlation();
+  test_pdc_alignment(model_path);
 
   if (g_failures > 0)
   {
