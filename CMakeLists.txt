@@ -79,6 +79,18 @@ endfunction()
 # -------------------------------------------------------------------------------------------------
 add_library(nam_evo_core STATIC
   Source/core/Version.h
+  Source/core/Types.h
+  Source/core/SpscQueue.h
+  Source/core/Biquad.h
+  Source/core/Fft.h
+  Source/core/WavLoader.h
+  Source/core/WavLoader.cpp
+  Source/core/IrConvolver.h
+  Source/core/IrConvolver.cpp
+  Source/core/IrBlock.h
+  Source/core/IrBlock.cpp
+  Source/core/NamBlock.h
+  Source/core/NamBlock.cpp
   Source/core/RigEngine.h
   Source/core/RigEngine.cpp
 )
@@ -95,7 +107,17 @@ if(NAMEVO_BUILD_TESTS)
   add_executable(nam_evo_core_tests Tests/CoreTests.cpp)
   target_link_libraries(nam_evo_core_tests PRIVATE nam_evo_core)
   namevo_apply_warnings(nam_evo_core_tests)
-  add_test(NAME nam_evo_core COMMAND nam_evo_core_tests)
+  set(NAMEVO_TEST_MODEL "")
+  if(NAMTURBO_DIR AND EXISTS "${NAMTURBO_DIR}/tests/data/a2-example.nam")
+    set(NAMEVO_TEST_MODEL "${NAMTURBO_DIR}/tests/data/a2-example.nam")
+  elseif(DEFINED namturbo_SOURCE_DIR AND EXISTS "${namturbo_SOURCE_DIR}/tests/data/a2-example.nam")
+    set(NAMEVO_TEST_MODEL "${namturbo_SOURCE_DIR}/tests/data/a2-example.nam")
+  endif()
+  if(NAMEVO_TEST_MODEL)
+    add_test(NAME nam_evo_core COMMAND nam_evo_core_tests "${NAMEVO_TEST_MODEL}")
+  else()
+    add_test(NAME nam_evo_core COMMAND nam_evo_core_tests)
+  endif()
 endif()
 
 # -------------------------------------------------------------------------------------------------
