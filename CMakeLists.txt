@@ -1,0 +1,141 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(NAMEvo VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(NAMEVO_WERROR "Treat warnings as errors in NAM Evo targets" OFF)
+option(NAMEVO_BUILD_PLUGIN "Build JUCE VST3 and Standalone plugin targets" ON)
+option(NAMEVO_BUILD_TESTS "Build automated unit tests" ON)
+
+include(FetchContent)
+
+# -------------------------------------------------------------------------------------------------
+# Dependency 1: namturbo (local sibling checkout if present, otherwise FetchContent pinned v1.2.0)
+# -------------------------------------------------------------------------------------------------
+set(NAMTURBO_DIR "" CACHE PATH "Optional path to a local nam-runtime-x86-turbo checkout")
+if(NOT NAMTURBO_DIR AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../nam-runtime-x86-turbo/CMakeLists.txt")
+  set(NAMTURBO_DIR "${CMAKE_CURRENT_LIST_DIR}/../nam-runtime-x86-turbo")
+endif()
+
+if(NAMTURBO_DIR)
+  message(STATUS "NAM Evo: using local namturbo at ${NAMTURBO_DIR}")
+  add_subdirectory("${NAMTURBO_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/namturbo-build" EXCLUDE_FROM_ALL)
+else()
+  message(STATUS "NAM Evo: fetching namturbo v1.2.0 via FetchContent")
+  FetchContent_Declare(
+    namturbo
+    GIT_REPOSITORY https://github.com/MihirShrivastav/nam-runtime-x86-turbo.git
+    GIT_TAG v1.2.0
+    GIT_SHALLOW TRUE
+  )
+  FetchContent_MakeAvailable(namturbo)
+endif()
+
+# -------------------------------------------------------------------------------------------------
+# Dependency 2: JUCE (local checkout if present, otherwise FetchContent pinned 9.0.4)
+# -------------------------------------------------------------------------------------------------
+if(NAMEVO_BUILD_PLUGIN)
+  set(JUCE_DIR "" CACHE PATH "Optional path to a local JUCE checkout")
+  if(NOT JUCE_DIR AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../VST Plugins/JUCE/CMakeLists.txt")
+    set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../VST Plugins/JUCE")
+  endif()
+
+  if(JUCE_DIR)
+    message(STATUS "NAM Evo: using local JUCE at ${JUCE_DIR}")
+    add_subdirectory("${JUCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/juce-build" EXCLUDE_FROM_ALL)
+  else()
+    message(STATUS "NAM Evo: fetching JUCE 9.0.4 via FetchContent")
+    FetchContent_Declare(
+      JUCE
+      GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+      GIT_TAG 9.0.4
+      GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(JUCE)
+  endif()
+endif()
+
+# Helper to apply consistent strict warning flags to our own targets (not third-party deps)
+function(namevo_apply_warnings target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /utf-8 /FS)
+    if(NAMEVO_WERROR)
+      target_compile_options(${target} PRIVATE /WX)
+    endif()
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra)
+    if(NAMEVO_WERROR)
+      target_compile_options(${target} PRIVATE -Werror)
+    endif()
+  endif()
+endfunction()
+
+# -------------------------------------------------------------------------------------------------
+# Core DSP Engine (100% JUCE-free C++20)
+# -------------------------------------------------------------------------------------------------
+add_library(nam_evo_core STATIC
+  Source/core/Version.h
+  Source/core/RigEngine.h
+  Source/core/RigEngine.cpp
+)
+target_compile_features(nam_evo_core PUBLIC cxx_std_20)
+target_include_directories(nam_evo_core PUBLIC "${CMAKE_CURRENT_LIST_DIR}/Source")
+target_link_libraries(nam_evo_core PUBLIC namturbo::namturbo)
+namevo_apply_warnings(nam_evo_core)
+
+# -------------------------------------------------------------------------------------------------
+# Unit Tests (JUCE-free core tests)
+# -------------------------------------------------------------------------------------------------
+if(NAMEVO_BUILD_TESTS)
+  enable_testing()
+  add_executable(nam_evo_core_tests Tests/CoreTests.cpp)
+  target_link_libraries(nam_evo_core_tests PRIVATE nam_evo_core)
+  namevo_apply_warnings(nam_evo_core_tests)
+  add_test(NAME nam_evo_core COMMAND nam_evo_core_tests)
+endif()
+
+# -------------------------------------------------------------------------------------------------
+# JUCE Plugin (VST3 + Standalone)
+# -------------------------------------------------------------------------------------------------
+if(NAMEVO_BUILD_PLUGIN)
+  juce_add_plugin(NAMEvo
+    COMPANY_NAME "Mihir Shrivastava"
+    BUNDLE_ID "com.mihirshrivastava.namevo"
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    PLUGIN_MANUFACTURER_CODE "Mshr"
+    PLUGIN_CODE "NmEv"
+    FORMATS VST3 Standalone
+    PRODUCT_NAME "NAM Evo"
+  )
+
+  target_sources(NAMEvo PRIVATE
+    Source/plugin/PluginProcessor.h
+    Source/plugin/PluginProcessor.cpp
+    Source/plugin/PluginEditor.h
+    Source/plugin/PluginEditor.cpp
+  )
+
+  target_compile_features(NAMEvo PRIVATE cxx_std_20)
+  target_compile_definitions(NAMEvo PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+  )
+  namevo_apply_warnings(NAMEvo)
+
+  target_link_libraries(NAMEvo PRIVATE
+    nam_evo_core
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_gui_basics
+    juce::juce_recommended_config_flags
+  )
+endif()
