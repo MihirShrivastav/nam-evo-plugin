@@ -96,6 +96,14 @@ add_library(nam_evo_core STATIC
   Source/core/PhaseAligner.cpp
   Source/core/SignalGraph.h
   Source/core/SignalGraph.cpp
+  Source/core/Metering.h
+  Source/core/Metering.cpp
+  Source/core/Calibration.h
+  Source/core/Calibration.cpp
+  Source/core/SafetyLimiter.h
+  Source/core/Tuner.h
+  Source/core/Tuner.cpp
+  Source/core/ResourceMonitor.h
   Source/core/RigEngine.h
   Source/core/RigEngine.cpp
 )
