@@ -6,6 +6,7 @@
 
 #include "core/Calibration.h"
 #include "core/Metering.h"
+#include "core/NoiseGate.h"
 #include "core/ResourceMonitor.h"
 #include "core/SafetyLimiter.h"
 #include "core/SignalGraph.h"
@@ -51,6 +52,10 @@ public:
   SafetyLimiter& safety_limiter() noexcept { return limiter_; }
   const SafetyLimiter& safety_limiter() const noexcept { return limiter_; }
 
+  NoiseGate& noise_gate() noexcept { return gate_; }
+  const NoiseGate& noise_gate() const noexcept { return gate_; }
+  [[nodiscard]] NoiseGateTelemetry noise_gate_telemetry() const noexcept { return gate_.telemetry(); }
+
   Tuner& tuner() noexcept { return tuner_; }
   const Tuner& tuner() const noexcept { return tuner_; }
 
@@ -82,6 +87,7 @@ private:
   SmoothedValue out_norm_gain_;
 
   SignalGraph graph_;
+  NoiseGate gate_;
   SafetyLimiter limiter_;
   LevelMeter in_meter_;
   LevelMeter out_meter_;

@@ -18,6 +18,7 @@ void RigEngine::prepare(double sample_rate, int max_block_size)
   out_norm_gain_.prepare(sample_rate_, 10.0);
 
   graph_.prepare(sample_rate_, max_block_size_);
+  gate_.prepare(sample_rate_);
   limiter_.prepare(sample_rate_, -0.3f);
   in_meter_.prepare(sample_rate_);
   out_meter_.prepare(sample_rate_);
@@ -36,6 +37,7 @@ void RigEngine::prepare(double sample_rate, int max_block_size)
 void RigEngine::reset() noexcept
 {
   graph_.reset();
+  gate_.reset();
   limiter_.reset();
   in_meter_.reset();
   out_meter_.reset();
@@ -130,6 +132,9 @@ void RigEngine::process(const float* in_l, const float* in_r,
         }
       }
     }
+
+    // 2b. Smart Noise Gate (keyed from raw pre-amp DI, clamps to exact +0.0f when closed).
+    gate_.process(src_l, src_r, wl, wr, k);
 
     // 3. Core signal graph (Series or Parallel Split/Merge + Automatic PDC + Phase Align).
     graph_.process(wl, wr, wl, wr, k);
