@@ -153,12 +153,20 @@ if(NAMEVO_BUILD_PLUGIN)
     PRODUCT_NAME "NAM Evo"
   )
 
-  target_sources(NAMEvo PRIVATE
+  set(NAMEVO_PLUGIN_SOURCES
+    Source/plugin/AssetLibrary.h
+    Source/plugin/AssetLibrary.cpp
+    Source/plugin/PresetManager.h
+    Source/plugin/PresetManager.cpp
+    Source/plugin/WorkerThread.h
+    Source/plugin/WorkerThread.cpp
     Source/plugin/PluginProcessor.h
     Source/plugin/PluginProcessor.cpp
     Source/plugin/PluginEditor.h
     Source/plugin/PluginEditor.cpp
   )
+
+  target_sources(NAMEvo PRIVATE ${NAMEVO_PLUGIN_SOURCES})
 
   target_compile_features(NAMEvo PRIVATE cxx_std_20)
   target_compile_definitions(NAMEvo PUBLIC
@@ -175,4 +183,31 @@ if(NAMEVO_BUILD_PLUGIN)
     juce::juce_gui_basics
     juce::juce_recommended_config_flags
   )
+
+  if(NAMEVO_BUILD_TESTS)
+    juce_add_console_app(nam_evo_plugin_smoke PRODUCT_NAME "nam_evo_plugin_smoke")
+    target_sources(nam_evo_plugin_smoke PRIVATE
+      Tests/PluginSmoke.cpp
+      ${NAMEVO_PLUGIN_SOURCES}
+    )
+    target_compile_features(nam_evo_plugin_smoke PRIVATE cxx_std_20)
+    target_compile_definitions(nam_evo_plugin_smoke PRIVATE
+      JUCE_WEB_BROWSER=0
+      JUCE_USE_CURL=0
+      JUCE_STANDALONE_APPLICATION=1
+    )
+    namevo_apply_warnings(nam_evo_plugin_smoke)
+    target_link_libraries(nam_evo_plugin_smoke PRIVATE
+      nam_evo_core
+      juce::juce_audio_utils
+      juce::juce_audio_processors
+      juce::juce_gui_basics
+      juce::juce_recommended_config_flags
+    )
+    if(NAMEVO_TEST_MODEL)
+      add_test(NAME nam_evo_plugin COMMAND nam_evo_plugin_smoke "${NAMEVO_TEST_MODEL}")
+    else()
+      add_test(NAME nam_evo_plugin COMMAND nam_evo_plugin_smoke)
+    endif()
+  endif()
 endif()
