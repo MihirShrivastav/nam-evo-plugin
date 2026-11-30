@@ -8,15 +8,20 @@
 #include <namturbo/namturbo.h>
 
 #include "core/Biquad.h"
+#include "core/Calibration.h"
 #include "core/DelayLine.h"
 #include "core/Fft.h"
 #include "core/IrBlock.h"
 #include "core/IrConvolver.h"
+#include "core/Metering.h"
 #include "core/NamBlock.h"
 #include "core/PhaseAligner.h"
+#include "core/ResourceMonitor.h"
 #include "core/RigEngine.h"
+#include "core/SafetyLimiter.h"
 #include "core/SignalGraph.h"
 #include "core/SpscQueue.h"
+#include "core/Tuner.h"
 #include "core/Types.h"
 #include "core/Version.h"
 #include "core/WavLoader.h"
@@ -321,6 +326,7 @@ void test_engine_passthrough()
 {
   RigEngine engine;
   engine.prepare(48000.0, 128);
+  engine.safety_limiter().set_enabled(false);
   check(engine.sample_rate() == 48000.0, "sample_rate stored");
   check(engine.max_block_size() == 128, "max_block_size stored");
   check(engine.latency_samples() == 0, "RigEngine default has 0 latency");
@@ -551,6 +557,116 @@ void test_pdc_alignment(const char* model_path)
         "Automatic PDC delays shorter Path B by exact Path A 4x-OS latency");
   check(std::abs(out_l[0]) < 1e-6f, "Automatic PDC zeroes unaligned sample 0 on shorter path");
 }
+
+void test_lufs_and_level_meter()
+{
+  // -18 dBFS peak stereo 1 kHz sine => ITU-R BS.1770-4 stereo LUFS is -18.0 LUFS (within ~0.25 dB).
+  constexpr double kSr = 48000.0;
+  const float amp = db_to_gain(-18.0f);
+  LufsMeter lufs;
+  LevelMeter level;
+  lufs.prepare(kSr);
+  level.prepare(kSr);
+
+  std::vector<float> buf(480);
+  int idx = 0;
+  for (int blk = 0; blk < 120; ++blk) // 1.2 s
+  {
+    for (int i = 0; i < 480; ++i, ++idx)
+      buf[static_cast<std::size_t>(i)] = amp * static_cast<float>(std::sin(2.0 * kPi * 1000.0 * idx / kSr));
+    lufs.process(buf.data(), buf.data(), 480);
+    level.process(buf.data(), buf.data(), 480);
+  }
+
+  const auto ls = lufs.snapshot();
+  const auto ms = level.snapshot();
+  check(std::abs(ls.momentary_lufs - (-18.0f)) < 0.25f, "BS.1770-4 Momentary LUFS matches -18.0 within 0.25 LU");
+  check(std::abs(ls.integrated_lufs - (-18.0f)) < 0.25f, "BS.1770-4 Integrated LUFS matches -18.0 within 0.25 LU");
+  check(std::abs(ms.peak_l_db - (-18.0f)) < 0.15f && !ms.clipped, "LevelMeter peak reads -18.0 dBFS without clip");
+}
+
+void test_safety_limiter()
+{
+  SafetyLimiter lim;
+  lim.prepare(48000.0, -0.3f);
+  const float ceil_lin = db_to_gain(-0.3f);
+
+  std::vector<float> l(256, 4.0f), r(256, -4.0f); // +12 dBFS overload
+  lim.process(l.data(), r.data(), 256);
+
+  float max_abs = 0.0f;
+  for (int i = 0; i < 256; ++i)
+    max_abs = std::max(max_abs, std::max(std::abs(l[static_cast<std::size_t>(i)]),
+                                         std::abs(r[static_cast<std::size_t>(i)])));
+  check(max_abs <= ceil_lin + 1e-4f, "SafetyLimiter clamps +12 dBFS overload to <= -0.3 dBFS ceiling");
+  check(lim.gain_reduction_db() < -10.0f, "SafetyLimiter reports > 10 dB gain reduction");
+}
+
+void test_calibration_and_offline_lufs(const char* model_path)
+{
+  namturbo::ModelInfo info{};
+  info.input_level_dbu = 12.0;
+  info.loudness_db = -14.0;
+
+  CalibrationParams cp{};
+  cp.input_calib_enabled = true;
+  cp.interface_input_dbu = 15.0; // +3 dB input calibration
+  cp.output_norm_enabled = true;
+  cp.target_lufs = -18.0;        // -4 dB output normalization
+
+  const auto c = Calibration::compute(cp, &info);
+  check(c.used_input_metadata && std::abs(c.input_gain_db - 3.0f) < 1e-4f,
+        "Calibration computes +3.0 dB input gain from interface dBu - model dBu");
+  check(c.used_output_metadata && std::abs(c.output_gain_db - (-4.0f)) < 1e-4f,
+        "Calibration computes -4.0 dB output normalization from target - model loudness");
+
+  if (model_path && std::filesystem::exists(model_path) && namturbo::check_cpu().supported)
+  {
+    auto model = namturbo::Model::load(model_path);
+    const auto measured = Calibration::measure_model_loudness_lufs(model, namturbo::Variant::Lite);
+    check(measured.has_value() && *measured > -60.0 && *measured < 6.0,
+          "Offline LUFS fallback measures sensible loudness on real a2-example.nam");
+  }
+}
+
+void test_yin_tuner()
+{
+  constexpr double kSr = 48000.0;
+  constexpr int kN = 2048;
+  struct NoteCase { double hz; const char* name; int octave; };
+  const NoteCase cases[] = {
+    {82.4069, "E", 2},
+    {110.0000, "A", 2},
+    {146.8324, "D", 3},
+    {195.9977, "G", 3},
+    {246.9417, "B", 3},
+    {329.6276, "E", 4}
+  };
+
+  std::vector<float> buf(kN);
+  for (const auto& tc : cases)
+  {
+    for (int i = 0; i < kN; ++i)
+      buf[static_cast<std::size_t>(i)] = 0.5f * static_cast<float>(std::sin(2.0 * kPi * tc.hz * i / kSr));
+    const auto r = Tuner::analyze_buffer(buf.data(), kN, kSr, 440.0f);
+    check(r.valid && std::strcmp(r.note_name, tc.name) == 0 && r.octave == tc.octave && std::abs(r.cents) < 0.5f,
+          "YIN tuner detects standard guitar string pitch within +-0.5 cents");
+  }
+}
+
+void test_resource_monitor()
+{
+  ResourceMonitor mon;
+  mon.prepare(48000.0);
+  // 128 samples @ 48 kHz => budget = 2666.67 us.
+  for (int i = 0; i < 32; ++i)
+    mon.record_block(i == 31 ? 3000.0 : 26.6667, 128, 71);
+  const auto snap = mon.snapshot();
+  check(snap.xruns == 1, "ResourceMonitor counts 1 XRun when elapsed > budget");
+  check(snap.cpu_pct_p50 > 0.5 && snap.cpu_pct_p50 < 2.0, "ResourceMonitor p50 CPU ~1.0%");
+  check(snap.latency_samples == 71 && snap.latency_ms > 1.4 && snap.latency_ms < 1.6,
+        "ResourceMonitor reports latency samples and ms");
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -570,6 +686,11 @@ int main(int argc, char** argv)
   test_phase_aligner_recovery();
   test_live_phase_capture_and_correlation();
   test_pdc_alignment(model_path);
+  test_lufs_and_level_meter();
+  test_safety_limiter();
+  test_calibration_and_offline_lufs(model_path);
+  test_yin_tuner();
+  test_resource_monitor();
 
   if (g_failures > 0)
   {

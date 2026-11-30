@@ -1,13 +1,21 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <vector>
 
+#include "core/Calibration.h"
+#include "core/Metering.h"
+#include "core/ResourceMonitor.h"
+#include "core/SafetyLimiter.h"
 #include "core/SignalGraph.h"
+#include "core/Tuner.h"
+#include "core/Types.h"
 
 namespace namevo::core
 {
 // Pure C++20, JUCE-free audio engine for NAM Evo.
-// Owns the SignalGraph (and in M3-M4: calibration, metering, limiter, tuner, noise gate).
+// Signal path: Input -> Meter/Tuner -> Input Calib -> SignalGraph -> Output Norm -> SafetyLimiter -> Out Meters.
 class RigEngine
 {
 public:
@@ -29,8 +37,31 @@ public:
   // Periodic control-thread maintenance (frees retired NAM engines, runs adaptive quality).
   void service();
 
+  // Calibration & output normalization controls.
+  void set_calibration_params(const CalibrationParams& params) noexcept;
+  void set_fallback_loudness_lufs(std::optional<double> lufs) noexcept;
+  void update_calibration_gains() noexcept;
+
+  [[nodiscard]] const CalibrationParams& calibration_params() const noexcept { return calib_params_; }
+  [[nodiscard]] ComputedCalibration computed_calibration() const noexcept { return computed_calib_; }
+
   SignalGraph& graph() noexcept { return graph_; }
   const SignalGraph& graph() const noexcept { return graph_; }
+
+  SafetyLimiter& safety_limiter() noexcept { return limiter_; }
+  const SafetyLimiter& safety_limiter() const noexcept { return limiter_; }
+
+  Tuner& tuner() noexcept { return tuner_; }
+  const Tuner& tuner() const noexcept { return tuner_; }
+
+  LevelMeter& input_meter() noexcept { return in_meter_; }
+  LevelMeter& output_meter() noexcept { return out_meter_; }
+  LufsMeter& lufs_meter() noexcept { return lufs_meter_; }
+
+  [[nodiscard]] MeterSnapshot input_meter_snapshot() const noexcept { return in_meter_.snapshot(); }
+  [[nodiscard]] MeterSnapshot output_meter_snapshot() const noexcept { return out_meter_.snapshot(); }
+  [[nodiscard]] LufsSnapshot lufs_snapshot() const noexcept { return lufs_meter_.snapshot(); }
+  [[nodiscard]] ResourceSnapshot resource_snapshot() const noexcept { return monitor_.snapshot(); }
 
   [[nodiscard]] double sample_rate() const noexcept { return sample_rate_; }
   [[nodiscard]] int max_block_size() const noexcept { return max_block_size_; }
@@ -38,9 +69,27 @@ public:
   [[nodiscard]] bool cpu_supported() const noexcept { return cpu_supported_; }
 
 private:
+  const namturbo::ModelInfo* primary_model_info() const noexcept;
+
   double sample_rate_ = 48000.0;
   int max_block_size_ = 512;
   bool cpu_supported_ = false;
+
+  CalibrationParams calib_params_{};
+  std::optional<double> fallback_loudness_lufs_;
+  ComputedCalibration computed_calib_{};
+  SmoothedValue in_calib_gain_;
+  SmoothedValue out_norm_gain_;
+
   SignalGraph graph_;
+  SafetyLimiter limiter_;
+  LevelMeter in_meter_;
+  LevelMeter out_meter_;
+  LufsMeter lufs_meter_;
+  Tuner tuner_;
+  ResourceMonitor monitor_;
+
+  std::vector<float> tmp_l_;
+  std::vector<float> tmp_r_;
 };
 } // namespace namevo::core

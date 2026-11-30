@@ -1,0 +1,165 @@
+#include "core/Tuner.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace namevo::core
+{
+namespace
+{
+constexpr const char* kNoteNames[12] = {
+  "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
+};
+} // namespace
+
+void Tuner::prepare(double sample_rate) noexcept
+{
+  sample_rate_ = std::max(8000.0, sample_rate);
+  reset();
+}
+
+void Tuner::reset() noexcept
+{
+  ring_.fill(0.0f);
+  write_pos_.store(0, std::memory_order_release);
+}
+
+void Tuner::push(const float* mono_in, int n) noexcept
+{
+  if (!enabled_.load(std::memory_order_relaxed) || !mono_in || n <= 0)
+    return;
+
+  int pos = write_pos_.load(std::memory_order_relaxed);
+  for (int i = 0; i < n; ++i)
+  {
+    ring_[static_cast<std::size_t>(pos)] = mono_in[i];
+    pos = (pos + 1) & kMask;
+  }
+  write_pos_.store(pos, std::memory_order_release);
+}
+
+TunerResult Tuner::analyze() const
+{
+  if (!enabled_.load(std::memory_order_relaxed))
+    return {};
+
+  // Snapshot the latest 2048 samples from the ring.
+  constexpr int kWin = 2048;
+  std::array<float, kWin> buf{};
+  const int end = write_pos_.load(std::memory_order_acquire);
+  int pos = (end - kWin) & kMask;
+  for (int i = 0; i < kWin; ++i)
+  {
+    buf[static_cast<std::size_t>(i)] = ring_[static_cast<std::size_t>(pos)];
+    pos = (pos + 1) & kMask;
+  }
+
+  return analyze_buffer(buf.data(), kWin, sample_rate_, a4_hz_.load(std::memory_order_relaxed));
+}
+
+TunerResult Tuner::analyze_buffer(const float* samples, int count, double sample_rate, float a4_hz)
+{
+  TunerResult res{};
+  if (!samples || count < 512 || sample_rate <= 0.0)
+    return res;
+
+  // Reject silence / very weak noise floor (< -55 dBFS RMS).
+  double sum_sq = 0.0;
+  for (int i = 0; i < count; ++i)
+    sum_sq += static_cast<double>(samples[i]) * samples[i];
+  const double rms = std::sqrt(sum_sq / static_cast<double>(count));
+  if (rms < 0.0018)
+    return res;
+
+  const int half = count / 2;
+  const int min_tau = std::max(2, static_cast<int>(std::floor(sample_rate / 1400.0)));
+  const int max_tau = std::min(half - 2, static_cast<int>(std::ceil(sample_rate / 40.0)));
+  if (max_tau <= min_tau)
+    return res;
+
+  std::vector<double> diff(static_cast<std::size_t>(max_tau + 1), 0.0);
+  std::vector<double> cmnd(static_cast<std::size_t>(max_tau + 1), 1.0);
+
+  // Step 1 & 2: Difference function and cumulative mean normalized difference (YIN).
+  double running_sum = 0.0;
+  for (int tau = 1; tau <= max_tau; ++tau)
+  {
+    double d = 0.0;
+    for (int j = 0; j < half; ++j)
+    {
+      const double delta = static_cast<double>(samples[j]) - static_cast<double>(samples[j + tau]);
+      d += delta * delta;
+    }
+    diff[static_cast<std::size_t>(tau)] = d;
+    running_sum += d;
+    cmnd[static_cast<std::size_t>(tau)] = (running_sum > 1e-12) ? (d * static_cast<double>(tau) / running_sum) : 1.0;
+  }
+
+  // Step 3: Absolute threshold (0.15) to pick first local minimum.
+  constexpr double kThreshold = 0.15;
+  int tau_est = -1;
+  for (int tau = min_tau; tau <= max_tau; ++tau)
+  {
+    if (cmnd[static_cast<std::size_t>(tau)] < kThreshold)
+    {
+      while (tau + 1 <= max_tau && cmnd[static_cast<std::size_t>(tau + 1)] < cmnd[static_cast<std::size_t>(tau)])
+        ++tau;
+      tau_est = tau;
+      break;
+    }
+  }
+
+  // Fallback: global minimum if below 0.35.
+  if (tau_est < 0)
+  {
+    double best = 1.0;
+    for (int tau = min_tau; tau <= max_tau; ++tau)
+    {
+      if (cmnd[static_cast<std::size_t>(tau)] < best)
+      {
+        best = cmnd[static_cast<std::size_t>(tau)];
+        tau_est = tau;
+      }
+    }
+    if (best > 0.35 || tau_est < 0)
+      return res;
+  }
+
+  // Step 4: Parabolic interpolation around tau_est for sub-sample precision (< 0.5 cents).
+  double better_tau = static_cast<double>(tau_est);
+  if (tau_est > 1 && tau_est < max_tau)
+  {
+    const double s0 = cmnd[static_cast<std::size_t>(tau_est - 1)];
+    const double s1 = cmnd[static_cast<std::size_t>(tau_est)];
+    const double s2 = cmnd[static_cast<std::size_t>(tau_est + 1)];
+    const double denom = 2.0 * (s0 - 2.0 * s1 + s2);
+    if (std::abs(denom) > 1e-12)
+    {
+      const double delta = std::clamp((s0 - s2) / denom, -0.5, 0.5);
+      better_tau += delta;
+    }
+  }
+
+  const double freq = sample_rate / better_tau;
+  if (freq < 35.0 || freq > 1500.0)
+    return res;
+
+  const double ref_a4 = std::clamp(static_cast<double>(a4_hz), 415.0, 465.0);
+  const double midi_exact = 69.0 + 12.0 * std::log2(freq / ref_a4);
+  const int midi_round = static_cast<int>(std::llround(midi_exact));
+  const double cents = (midi_exact - static_cast<double>(midi_round)) * 100.0;
+
+  int note_idx = midi_round % 12;
+  if (note_idx < 0)
+    note_idx += 12;
+
+  res.valid = true;
+  res.freq_hz = static_cast<float>(freq);
+  res.midi_note = midi_round;
+  res.note_name = kNoteNames[note_idx];
+  res.octave = (midi_round / 12) - 1;
+  res.cents = static_cast<float>(cents);
+  res.clarity = static_cast<float>(std::clamp(1.0 - cmnd[static_cast<std::size_t>(tau_est)], 0.0, 1.0));
+  return res;
+}
+} // namespace namevo::core
