@@ -15,6 +15,7 @@
 #include "core/IrConvolver.h"
 #include "core/Metering.h"
 #include "core/NamBlock.h"
+#include "core/NoiseGate.h"
 #include "core/PhaseAligner.h"
 #include "core/ResourceMonitor.h"
 #include "core/RigEngine.h"
@@ -667,6 +668,145 @@ void test_resource_monitor()
   check(snap.latency_samples == 71 && snap.latency_ms > 1.4 && snap.latency_ms < 1.6,
         "ResourceMonitor reports latency samples and ms");
 }
+
+void test_noise_gate_simple_and_zero_clamp()
+{
+  NoiseGate gate;
+  gate.prepare(48000.0);
+  NoiseGateParams gp{};
+  gp.enabled = true;
+  gp.advanced_multiband = false;
+  gp.threshold_db = -40.0f;
+  gp.hysteresis_db = 6.0f;
+  gp.range_db = -120.0f; // hard mute -> exact +0.0f
+  gp.preset = GatePreset::Tight;
+  gate.set_params(gp);
+
+  // 1. Feed loud 440 Hz guitar tone (-12 dBFS): gate must open and pass signal cleanly.
+  std::vector<float> buf(256);
+  const float amp = db_to_gain(-12.0f);
+  for (int blk = 0; blk < 20; ++blk)
+  {
+    for (int i = 0; i < 256; ++i)
+      buf[static_cast<std::size_t>(i)] = amp * static_cast<float>(std::sin(2.0 * kPi * 440.0 * (blk * 256 + i) / 48000.0));
+    gate.process(buf.data(), buf.data(), buf.data(), nullptr, 256);
+  }
+  check(!gate.telemetry().gate_closed && gate.telemetry().gate_gain_db > -0.5f,
+        "NoiseGate opens cleanly on -12 dBFS guitar signal");
+
+  // 2. Feed quiet -70 dBFS noise for 500 ms: gate must close to exact +0.0f (0x00000000).
+  const float noise_amp = db_to_gain(-70.0f);
+  for (int blk = 0; blk < 100; ++blk)
+  {
+    for (int i = 0; i < 256; ++i)
+      buf[static_cast<std::size_t>(i)] = noise_amp * static_cast<float>(std::sin(2.0 * kPi * 440.0 * (blk * 256 + i) / 48000.0));
+    gate.process(buf.data(), buf.data(), buf.data(), nullptr, 256);
+  }
+
+  bool exact_pos_zero = true;
+  for (float v : buf)
+  {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    if (bits != 0u)
+    {
+      exact_pos_zero = false;
+      break;
+    }
+  }
+  check(gate.telemetry().gate_closed && exact_pos_zero,
+        "NoiseGate clamps closed output to exact +0.0f (0x00000000) for namturbo idle fast-path");
+}
+
+void test_noise_gate_multiband_flat_and_learn()
+{
+  // 1. Phase-compensated 4-band LR4 must sum flat (< 0.05 dB) when thresholds are below signal.
+  NoiseGate gate;
+  gate.prepare(48000.0);
+  NoiseGateParams gp{};
+  gp.enabled = true;
+  gp.advanced_multiband = true;
+  gp.threshold_db = -90.0f;
+  gp.band_threshold_db = {-90.0f, -90.0f, -90.0f, -90.0f};
+  gate.set_params(gp);
+
+  const double freqs[] = {60.0, 300.0, 1500.0, 8000.0};
+  for (double f : freqs)
+  {
+    gate.reset();
+    double in_sq = 0.0, out_sq = 0.0;
+    std::vector<float> in(400), out(400);
+    for (int blk = 0; blk < 40; ++blk)
+    {
+      for (int i = 0; i < 400; ++i)
+      {
+        const float x = 0.25f * static_cast<float>(std::sin(2.0 * kPi * f * (blk * 400 + i) / 48000.0));
+        in[static_cast<std::size_t>(i)] = x;
+        out[static_cast<std::size_t>(i)] = x;
+      }
+      gate.process(in.data(), in.data(), out.data(), nullptr, 400);
+      if (blk >= 20)
+      {
+        for (int i = 0; i < 400; ++i)
+        {
+          in_sq += static_cast<double>(in[static_cast<std::size_t>(i)]) * in[static_cast<std::size_t>(i)];
+          out_sq += static_cast<double>(out[static_cast<std::size_t>(i)]) * out[static_cast<std::size_t>(i)];
+        }
+      }
+    }
+    const double diff_db = 10.0 * std::log10(out_sq / in_sq);
+    check(std::abs(diff_db) < 0.05, "4-band phase-compensated LR4 multiband denoiser sums flat (< 0.05 dB)");
+  }
+
+  // 2. Test 1-second Learn Noise Floor on 60 Hz hum + 6 kHz hiss (-35 dBFS).
+  gate.reset();
+  gp.threshold_db = -90.0f; // keep main gate open so we test pure multiband denoiser
+  gp.band_reduction_db = -36.0f;
+  gate.set_params(gp);
+  gate.start_learn();
+
+  const float hum_amp = db_to_gain(-35.0f);
+  std::vector<float> buf(256);
+  int idx = 0;
+  for (int blk = 0; blk < 200; ++blk) // > 1.0 s at 48 kHz
+  {
+    for (int i = 0; i < 256; ++i, ++idx)
+    {
+      const double t = static_cast<double>(idx) / 48000.0;
+      buf[static_cast<std::size_t>(i)] = hum_amp * static_cast<float>(
+          std::sin(2.0 * kPi * 60.0 * t) + std::sin(2.0 * kPi * 6000.0 * t));
+    }
+    gate.process(buf.data(), buf.data(), buf.data(), nullptr, 256);
+  }
+
+  const auto tel = gate.telemetry();
+  check(tel.learn_just_finished && !tel.learning, "Multiband Learn Noise Floor completes after 1 second");
+  check(tel.learned_thresholds_db[0] > -40.0f && tel.learned_thresholds_db[3] > -40.0f,
+        "Learn sets Band 0 (60 Hz hum) and Band 3 (6 kHz hiss) thresholds above noise floor");
+
+  // Run 20 more blocks of the same hum+hiss noise and verify multiband reduction > 10 dB.
+  double in_sq = 0.0, out_sq = 0.0;
+  for (int blk = 0; blk < 30; ++blk)
+  {
+    for (int i = 0; i < 256; ++i, ++idx)
+    {
+      const double t = static_cast<double>(idx) / 48000.0;
+      const float x = hum_amp * static_cast<float>(
+          std::sin(2.0 * kPi * 60.0 * t) + std::sin(2.0 * kPi * 6000.0 * t));
+      buf[static_cast<std::size_t>(i)] = x;
+      if (blk >= 15)
+        in_sq += static_cast<double>(x) * x;
+    }
+    gate.process(buf.data(), buf.data(), buf.data(), nullptr, 256);
+    if (blk >= 15)
+    {
+      for (float y : buf)
+        out_sq += static_cast<double>(y) * y;
+    }
+  }
+  const double atten_db = 10.0 * std::log10(out_sq / std::max(1e-18, in_sq));
+  check(atten_db < -10.0, "Learned multiband denoiser attenuates 60 Hz hum + 6 kHz hiss by > 10 dB");
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -691,6 +831,8 @@ int main(int argc, char** argv)
   test_calibration_and_offline_lufs(model_path);
   test_yin_tuner();
   test_resource_monitor();
+  test_noise_gate_simple_and_zero_clamp();
+  test_noise_gate_multiband_flat_and_learn();
 
   if (g_failures > 0)
   {

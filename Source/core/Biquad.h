@@ -152,6 +152,24 @@ public:
     };
   }
 
+  static Coeffs design_allpass(double sample_rate, double freq_hz, double q = 0.7071067811865476) noexcept
+  {
+    const double sr = std::max(1000.0, sample_rate);
+    const double f = std::clamp(freq_hz, 5.0, sr * 0.45);
+    const double w0 = 2.0 * kPi * f / sr;
+    const double cw = std::cos(w0);
+    const double sw = std::sin(w0);
+    const double alpha = sw / (2.0 * std::max(0.1, q));
+    const double a0 = 1.0 + alpha;
+    return {
+      (1.0 - alpha) / a0,
+      (-2.0 * cw) / a0,
+      (1.0 + alpha) / a0,
+      (-2.0 * cw) / a0,
+      (1.0 - alpha) / a0
+    };
+  }
+
 private:
   static constexpr double kPi = 3.14159265358979323846;
   Coeffs c_{};

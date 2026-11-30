@@ -100,6 +100,8 @@ add_library(nam_evo_core STATIC
   Source/core/Metering.cpp
   Source/core/Calibration.h
   Source/core/Calibration.cpp
+  Source/core/NoiseGate.h
+  Source/core/NoiseGate.cpp
   Source/core/SafetyLimiter.h
   Source/core/Tuner.h
   Source/core/Tuner.cpp
