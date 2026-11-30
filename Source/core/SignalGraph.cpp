@@ -291,12 +291,19 @@ void SignalGraph::process(const float* in_l, const float* in_r,
       if (segments_[static_cast<std::size_t>(i)].enabled)
         active_segs[static_cast<std::size_t>(num_active_segs++)] = i;
     }
-    std::sort(active_segs.begin(), active_segs.begin() + num_active_segs,
-              [&](int lhs, int rhs)
-              {
-                return segments_[static_cast<std::size_t>(lhs)].split_col <
-                       segments_[static_cast<std::size_t>(rhs)].split_col;
-              });
+    // Simple insertion sort over at most kMaxSplits (3) elements (avoids GCC 13 std::sort array-bounds false positive).
+    for (int i = 1; i < num_active_segs; ++i)
+    {
+      const int key = active_segs[static_cast<std::size_t>(i)];
+      const int key_col = segments_[static_cast<std::size_t>(key)].split_col;
+      int j = i - 1;
+      while (j >= 0 && segments_[static_cast<std::size_t>(active_segs[static_cast<std::size_t>(j)])].split_col > key_col)
+      {
+        active_segs[static_cast<std::size_t>(j + 1)] = active_segs[static_cast<std::size_t>(j)];
+        --j;
+      }
+      active_segs[static_cast<std::size_t>(j + 1)] = key;
+    }
   }
 
   int offset = 0;
