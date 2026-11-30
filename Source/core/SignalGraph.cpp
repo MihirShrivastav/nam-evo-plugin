@@ -11,18 +11,26 @@ void SignalGraph::prepare(double sample_rate, int max_block_size)
   sample_rate_ = sample_rate > 0.0 ? sample_rate : 48000.0;
   max_block_size_ = std::max(1, max_block_size);
 
-  for (int p = 0; p < 2; ++p)
-    for (int i = 0; i < kMaxBlocksPerPath; ++i)
+  for (int p = 0; p < kMaxRows; ++p)
+    for (int i = 0; i < kMaxCols; ++i)
       paths_[static_cast<std::size_t>(p)][static_cast<std::size_t>(i)].prepare(sample_rate_, max_block_size_);
 
-  crossover_.prepare(sample_rate_, split_.crossover_hz);
-
-  // PDC delay lines: support up to 30 ms of latency difference at any host rate.
   const int max_pdc_samples = static_cast<int>(std::ceil(sample_rate_ * 0.030));
+  for (int i = 0; i < kMaxSplits; ++i)
+  {
+    crossovers_[static_cast<std::size_t>(i)].prepare(sample_rate_, segments_[static_cast<std::size_t>(i)].crossover_hz);
+    seg_pdc_a_[static_cast<std::size_t>(i)].prepare(max_pdc_samples);
+    seg_pdc_b_[static_cast<std::size_t>(i)].prepare(max_pdc_samples);
+  }
+  for (int i = 0; i < 2; ++i)
+  {
+    stereo_crossovers_[static_cast<std::size_t>(i)].prepare(sample_rate_, stereo_splits_[static_cast<std::size_t>(i)].crossover_hz);
+    st_pdc_a_[static_cast<std::size_t>(i)].prepare(max_pdc_samples);
+    st_pdc_b_[static_cast<std::size_t>(i)].prepare(max_pdc_samples);
+  }
   pdc_a_.prepare(max_pdc_samples);
   pdc_b_.prepare(max_pdc_samples);
 
-  // Phase alignment delay lines: support up to 10 ms fractional delay.
   const int max_align_samples = static_cast<int>(std::ceil(sample_rate_ * 0.010));
   align_a_.prepare(max_align_samples);
   align_b_.prepare(max_align_samples);
@@ -37,19 +45,35 @@ void SignalGraph::prepare(double sample_rate, int max_block_size)
 
   buf_a_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
   buf_b_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
+  buf_sub_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
+  buf_di_l_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
+  buf_di_r_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
   buf_aligned_a_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
   buf_aligned_b_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
+  post_l_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
+  post_r_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
 
   reset();
 }
 
 void SignalGraph::reset() noexcept
 {
-  for (int p = 0; p < 2; ++p)
-    for (int i = 0; i < kMaxBlocksPerPath; ++i)
+  for (int p = 0; p < kMaxRows; ++p)
+    for (int i = 0; i < kMaxCols; ++i)
       paths_[static_cast<std::size_t>(p)][static_cast<std::size_t>(i)].reset();
 
-  crossover_.reset();
+  for (int i = 0; i < kMaxSplits; ++i)
+  {
+    crossovers_[static_cast<std::size_t>(i)].reset();
+    seg_pdc_a_[static_cast<std::size_t>(i)].reset();
+    seg_pdc_b_[static_cast<std::size_t>(i)].reset();
+  }
+  for (int i = 0; i < 2; ++i)
+  {
+    stereo_crossovers_[static_cast<std::size_t>(i)].reset();
+    st_pdc_a_[static_cast<std::size_t>(i)].reset();
+    st_pdc_b_[static_cast<std::size_t>(i)].reset();
+  }
   pdc_a_.reset();
   pdc_b_.reset();
   align_a_.reset();
@@ -70,15 +94,15 @@ void SignalGraph::reset() noexcept
 
 BlockSlot& SignalGraph::slot(int path, int index) noexcept
 {
-  const int p = std::clamp(path, 0, 1);
-  const int idx = std::clamp(index, 0, kMaxBlocksPerPath - 1);
+  const int p = std::clamp(path, 0, kMaxRows - 1);
+  const int idx = std::clamp(index, 0, kMaxCols - 1);
   return paths_[static_cast<std::size_t>(p)][static_cast<std::size_t>(idx)];
 }
 
 const BlockSlot& SignalGraph::slot(int path, int index) const noexcept
 {
-  const int p = std::clamp(path, 0, 1);
-  const int idx = std::clamp(index, 0, kMaxBlocksPerPath - 1);
+  const int p = std::clamp(path, 0, kMaxRows - 1);
+  const int idx = std::clamp(index, 0, kMaxCols - 1);
   return paths_[static_cast<std::size_t>(p)][static_cast<std::size_t>(idx)];
 }
 
@@ -86,7 +110,45 @@ void SignalGraph::set_split_params(const SplitParams& params) noexcept
 {
   split_ = params;
   split_.crossover_hz = std::clamp(split_.crossover_hz, 60.0f, 2000.0f);
-  crossover_.set_frequency(split_.crossover_hz);
+  split_.split_col = std::clamp(split_.split_col, 0, kMaxCols - 1);
+  split_.merge_col = std::clamp(split_.merge_col, split_.split_col + 1, kMaxCols);
+
+  if (split_.mode == SplitMode::StereoLR)
+  {
+    stereo_input_ = true;
+    segments_[0].enabled = false;
+  }
+  else
+  {
+    segments_[0].enabled = (split_.mode != SplitMode::Off);
+    segments_[0].mode = (split_.mode == SplitMode::Crossover) ? SplitMode::Crossover : SplitMode::Y;
+    segments_[0].split_col = split_.split_col;
+    segments_[0].merge_col = split_.merge_col;
+    segments_[0].crossover_hz = split_.crossover_hz;
+    crossovers_[0].set_frequency(split_.crossover_hz);
+  }
+}
+
+void SignalGraph::set_split_segment(int idx, const SplitSegment& seg) noexcept
+{
+  const int i = std::clamp(idx, 0, kMaxSplits - 1);
+  auto& dst = segments_[static_cast<std::size_t>(i)];
+  dst = seg;
+  dst.crossover_hz = std::clamp(dst.crossover_hz, 60.0f, 2000.0f);
+  dst.split_col = std::clamp(dst.split_col, 0, kMaxCols - 1);
+  dst.merge_col = std::clamp(dst.merge_col, dst.split_col + 1, kMaxCols);
+  crossovers_[static_cast<std::size_t>(i)].set_frequency(dst.crossover_hz);
+}
+
+void SignalGraph::set_stereo_lane_split(int lane, const SplitSegment& seg) noexcept
+{
+  const int i = std::clamp(lane, 0, 1);
+  auto& dst = stereo_splits_[static_cast<std::size_t>(i)];
+  dst = seg;
+  dst.crossover_hz = std::clamp(dst.crossover_hz, 60.0f, 2000.0f);
+  dst.split_col = std::clamp(dst.split_col, 0, kMaxCols - 1);
+  dst.merge_col = std::clamp(dst.merge_col, dst.split_col + 1, kMaxCols);
+  stereo_crossovers_[static_cast<std::size_t>(i)].set_frequency(dst.crossover_hz);
 }
 
 void SignalGraph::set_merge_params(const MergeParams& params) noexcept
@@ -107,39 +169,85 @@ void SignalGraph::set_merge_params(const MergeParams& params) noexcept
 
 void SignalGraph::service()
 {
-  for (int p = 0; p < 2; ++p)
-    for (int i = 0; i < kMaxBlocksPerPath; ++i)
+  for (int p = 0; p < kMaxRows; ++p)
+    for (int i = 0; i < kMaxCols; ++i)
       paths_[static_cast<std::size_t>(p)][static_cast<std::size_t>(i)].nam.service();
 }
 
-int SignalGraph::path_latency_samples(int path) const noexcept
+int SignalGraph::range_latency(int path, int col_begin, int col_end) const noexcept
 {
-  const int p = std::clamp(path, 0, 1);
+  const int p = std::clamp(path, 0, kMaxRows - 1);
+  const int b = std::clamp(col_begin, 0, kMaxCols);
+  const int e = std::clamp(col_end, b, kMaxCols);
   int sum = 0;
-  for (int i = 0; i < kMaxBlocksPerPath; ++i)
+  for (int i = b; i < e; ++i)
     sum += paths_[static_cast<std::size_t>(p)][static_cast<std::size_t>(i)].latency_samples();
   return sum;
 }
 
-int SignalGraph::total_latency_samples() const noexcept
+bool SignalGraph::range_has_enabled(int path, int col_begin, int col_end) const noexcept
 {
-  const int lat_a = path_latency_samples(0);
-  if (split_.mode == SplitMode::Off)
-    return lat_a;
-  const int lat_b = path_latency_samples(1);
-  return std::max(lat_a, lat_b);
+  const int p = std::clamp(path, 0, kMaxRows - 1);
+  const int b = std::clamp(col_begin, 0, kMaxCols);
+  const int e = std::clamp(col_end, b, kMaxCols);
+  for (int i = b; i < e; ++i)
+    if (paths_[static_cast<std::size_t>(p)][static_cast<std::size_t>(i)].enabled)
+      return true;
+  return false;
 }
 
-void SignalGraph::process_path(int path, float* buf, int n) noexcept
+int SignalGraph::path_latency_samples(int path) const noexcept
 {
-  auto& chain = paths_[static_cast<std::size_t>(path)];
-  for (int i = 0; i < kMaxBlocksPerPath; ++i)
-    chain[static_cast<std::size_t>(i)].process(buf, buf, n);
+  return range_latency(path, 0, kMaxCols);
+}
+
+int SignalGraph::total_latency_samples() const noexcept
+{
+  if (stereo_input_)
+    return std::max(range_latency(0, 0, kMaxCols), range_latency(1, 0, kMaxCols));
+
+  int sum = 0;
+  int col = 0;
+  while (col < kMaxCols)
+  {
+    int seg_idx = -1;
+    for (int i = 0; i < kMaxSplits; ++i)
+    {
+      const auto& s = segments_[static_cast<std::size_t>(i)];
+      if (s.enabled && s.split_col == col && s.merge_col > col)
+      {
+        seg_idx = i;
+        break;
+      }
+    }
+    if (seg_idx >= 0)
+    {
+      const auto& s = segments_[static_cast<std::size_t>(seg_idx)];
+      sum += std::max(range_latency(0, s.split_col, s.merge_col),
+                      range_latency(1, s.split_col, s.merge_col));
+      col = s.merge_col;
+    }
+    else
+    {
+      sum += range_latency(0, col, col + 1);
+      ++col;
+    }
+  }
+  return sum;
+}
+
+void SignalGraph::process_range(int path, int col_begin, int col_end, float* buf, int n, const float* di_key) noexcept
+{
+  const int p = std::clamp(path, 0, kMaxRows - 1);
+  const int b = std::clamp(col_begin, 0, kMaxCols);
+  const int e = std::clamp(col_end, b, kMaxCols);
+  auto& chain = paths_[static_cast<std::size_t>(p)];
+  for (int i = b; i < e; ++i)
+    chain[static_cast<std::size_t>(i)].process(buf, buf, n, di_key);
 }
 
 void SignalGraph::compute_pan_gains(float pan, float& gain_l, float& gain_r) noexcept
 {
-  // Cosine 0-dB-center pan law: exact 1.0 unity at center, never exceeds 1.0 at hard pan.
   constexpr float kHalfPi = 1.5707963267948966f;
   const float p = std::clamp(pan, -1.0f, 1.0f);
   if (p < 0.0f)
@@ -167,15 +275,36 @@ void SignalGraph::process(const float* in_l, const float* in_r,
     return;
 
   const int chunk_cap = std::max(1, static_cast<int>(buf_a_.size()));
-  const int lat_a = path_latency_samples(0);
-  const int lat_b = (split_.mode == SplitMode::Off) ? 0 : path_latency_samples(1);
-  const int pdc_delay_a = (split_.mode == SplitMode::Off) ? 0 : std::max(0, lat_b - lat_a);
-  const int pdc_delay_b = (split_.mode == SplitMode::Off) ? 0 : std::max(0, lat_a - lat_b);
 
   float pan_al = 1.0f, pan_ar = 1.0f, pan_bl = 1.0f, pan_br = 1.0f;
   compute_pan_gains(merge_.pan_a, pan_al, pan_ar);
   compute_pan_gains(merge_.pan_b, pan_bl, pan_br);
   const float pol_b = merge_.invert_b ? -1.0f : 1.0f;
+
+  // Collect sorted, non-overlapping enabled split segments for Mono multi-split mode.
+  std::array<int, kMaxSplits> active_segs{};
+  int num_active_segs = 0;
+  if (!stereo_input_)
+  {
+    for (int i = 0; i < kMaxSplits; ++i)
+    {
+      if (segments_[static_cast<std::size_t>(i)].enabled)
+        active_segs[static_cast<std::size_t>(num_active_segs++)] = i;
+    }
+    // Simple insertion sort over at most kMaxSplits (3) elements (avoids GCC 13 std::sort array-bounds false positive).
+    for (int i = 1; i < num_active_segs; ++i)
+    {
+      const int key = active_segs[static_cast<std::size_t>(i)];
+      const int key_col = segments_[static_cast<std::size_t>(key)].split_col;
+      int j = i - 1;
+      while (j >= 0 && segments_[static_cast<std::size_t>(active_segs[static_cast<std::size_t>(j)])].split_col > key_col)
+      {
+        active_segs[static_cast<std::size_t>(j + 1)] = active_segs[static_cast<std::size_t>(j)];
+        --j;
+      }
+      active_segs[static_cast<std::size_t>(j + 1)] = key;
+    }
+  }
 
   int offset = 0;
   while (offset < num_samples)
@@ -187,28 +316,113 @@ void SignalGraph::process(const float* in_l, const float* in_r,
     const float* src_l = in_l ? (in_l + offset) : nullptr;
     const float* src_r = in_r ? (in_r + offset) : src_l;
 
-    // 1. Split stage.
-    if (split_.mode == SplitMode::Off)
+    // Capture raw DI sidechain before any block modifies the audio.
+    float* di_l = buf_di_l_.data();
+    float* di_r = buf_di_r_.data();
+    if (src_l)
+      std::memcpy(di_l, src_l, static_cast<std::size_t>(k) * sizeof(float));
+    else
+      std::fill_n(di_l, k, 0.0f);
+    if (src_r)
+      std::memcpy(di_r, src_r, static_cast<std::size_t>(k) * sizeof(float));
+    else
+      std::memcpy(di_r, di_l, static_cast<std::size_t>(k) * sizeof(float));
+
+    // Mode A: True Stereo 2-Lane Parallel Chains (with optional independent splits on Lane L -> Row 2 and Lane R -> Row 3).
+    if (stereo_input_)
     {
-      if (src_l)
-        std::memcpy(a, src_l, static_cast<std::size_t>(k) * sizeof(float));
-      else
-        std::fill_n(a, k, 0.0f);
-
-      process_path(0, a, k);
-
-      const bool has_r_passthrough = (src_r && src_r != src_l && out_r && lat_a == 0 &&
-                                      !paths_[0][0].enabled && !paths_[0][1].enabled &&
-                                      !paths_[0][2].enabled && !paths_[0][3].enabled);
-      if (has_r_passthrough)
+      auto run_stereo_lane = [&](int lane, int main_row, int sub_row, float* buf, const float* di) -> int
       {
-        if (out_l)
+        const auto& seg = stereo_splits_[static_cast<std::size_t>(lane)];
+        if (!seg.enabled || seg.merge_col <= seg.split_col)
+        {
+          process_range(main_row, 0, kMaxCols, buf, k, di);
+          return range_latency(main_row, 0, kMaxCols);
+        }
+
+        if (seg.split_col > 0)
+          process_range(main_row, 0, seg.split_col, buf, k, di);
+
+        float* sub = buf_sub_.data();
+        if (seg.mode == SplitMode::Crossover)
+        {
+          auto& xo = stereo_crossovers_[static_cast<std::size_t>(lane)];
+          for (int i = 0; i < k; ++i)
+          {
+            const float x = buf[i];
+            xo.process_sample(x, buf[i], sub[i]);
+          }
+          xo.flush_tiny_state();
+        }
+        else
+        {
+          std::memcpy(sub, buf, static_cast<std::size_t>(k) * sizeof(float));
+        }
+
+        process_range(main_row, seg.split_col, seg.merge_col, buf, k, di);
+        process_range(sub_row,  seg.split_col, seg.merge_col, sub, k, di);
+
+        const int la = range_latency(main_row, seg.split_col, seg.merge_col);
+        const int lb = range_latency(sub_row,  seg.split_col, seg.merge_col);
+        const int pa = std::max(0, lb - la);
+        const int pb = std::max(0, la - lb);
+        if (pa > 0)
+          for (int i = 0; i < k; ++i) buf[i] = st_pdc_a_[static_cast<std::size_t>(lane)].process_integer(buf[i], pa);
+        if (pb > 0)
+          for (int i = 0; i < k; ++i) sub[i] = st_pdc_b_[static_cast<std::size_t>(lane)].process_integer(sub[i], pb);
+
+        for (int i = 0; i < k; ++i)
+          buf[i] = 0.5f * (buf[i] + sub[i]);
+
+        if (seg.merge_col < kMaxCols)
+          process_range(main_row, seg.merge_col, kMaxCols, buf, k, di);
+
+        return range_latency(main_row, 0, seg.split_col) + std::max(la, lb) + range_latency(main_row, seg.merge_col, kMaxCols);
+      };
+
+      std::memcpy(a, di_l, static_cast<std::size_t>(k) * sizeof(float));
+      std::memcpy(b, di_r, static_cast<std::size_t>(k) * sizeof(float));
+
+      const int lat_a = run_stereo_lane(0, 0, 2, a, di_l);
+      const int lat_b = run_stereo_lane(1, 1, 3, b, di_r);
+      const int pdc_a = std::max(0, lat_b - lat_a);
+      const int pdc_b = std::max(0, lat_a - lat_b);
+      if (pdc_a > 0)
+        for (int i = 0; i < k; ++i) a[i] = pdc_a_.process_integer(a[i], pdc_a);
+      if (pdc_b > 0)
+        for (int i = 0; i < k; ++i) b[i] = pdc_b_.process_integer(b[i], pdc_b);
+
+      phase_capture_.push(a, b, k);
+      corr_meter_.process(a, b, k);
+
+      for (int i = 0; i < k; ++i)
+      {
+        const float sa = a[i] * gain_a_.next();
+        const float sb = b[i] * gain_b_.next() * pol_b;
+        if (out_l) out_l[offset + i] = sa;
+        if (out_r) out_r[offset + i] = sb;
+      }
+
+      offset += k;
+      continue;
+    }
+
+    // Mode B: Pure Series (zero active split segments).
+    if (num_active_segs == 0)
+    {
+      std::memcpy(a, di_l, static_cast<std::size_t>(k) * sizeof(float));
+
+      const bool any_enabled = range_has_enabled(0, 0, kMaxCols);
+      if (!any_enabled && src_r && src_r != src_l && out_r)
+      {
+        if (out_l && out_l != src_l)
           std::memcpy(out_l + offset, a, static_cast<std::size_t>(k) * sizeof(float));
-        if (out_r && out_r != src_r)
-          std::memcpy(out_r + offset, src_r, static_cast<std::size_t>(k) * sizeof(float));
+        if (out_r != src_r)
+          std::memcpy(out_r + offset, di_r, static_cast<std::size_t>(k) * sizeof(float));
       }
       else
       {
+        process_range(0, 0, kMaxCols, a, k, di_l);
         for (int i = 0; i < k; ++i)
         {
           const float v = a[i] * gain_a_.next();
@@ -221,84 +435,113 @@ void SignalGraph::process(const float* in_l, const float* in_r,
       continue;
     }
 
-    if (split_.mode == SplitMode::Y)
+    // Mode C: Mono Multi-Split (up to 3 sequential non-overlapping parallel segments across cols 0..5).
+    std::memcpy(a, di_l, static_cast<std::size_t>(k) * sizeof(float));
+    float* pl = post_l_.data();
+    float* pr = post_r_.data();
+    bool stereo_out_valid = false;
+    int col = 0;
+
+    for (int s_ord = 0; s_ord < num_active_segs; ++s_ord)
     {
-      if (src_l)
+      const int seg_idx = active_segs[static_cast<std::size_t>(s_ord)];
+      const auto& seg = segments_[static_cast<std::size_t>(seg_idx)];
+      if (seg.split_col < col || seg.merge_col <= seg.split_col)
+        continue;
+
+      if (seg.split_col > col)
+        process_range(0, col, seg.split_col, a, k, di_l);
+
+      // Split into Row 0 (a) and Row 1 (b).
+      if (seg.mode == SplitMode::Crossover)
       {
-        std::memcpy(a, src_l, static_cast<std::size_t>(k) * sizeof(float));
-        std::memcpy(b, src_l, static_cast<std::size_t>(k) * sizeof(float));
+        auto& xo = crossovers_[static_cast<std::size_t>(seg_idx)];
+        for (int i = 0; i < k; ++i)
+        {
+          const float x = a[i];
+          xo.process_sample(x, a[i], b[i]);
+        }
+        xo.flush_tiny_state();
       }
       else
       {
-        std::fill_n(a, k, 0.0f);
-        std::fill_n(b, k, 0.0f);
+        std::memcpy(b, a, static_cast<std::size_t>(k) * sizeof(float));
       }
-    }
-    else if (split_.mode == SplitMode::StereoLR)
-    {
-      if (src_l)
-        std::memcpy(a, src_l, static_cast<std::size_t>(k) * sizeof(float));
-      else
-        std::fill_n(a, k, 0.0f);
 
-      if (src_r)
-        std::memcpy(b, src_r, static_cast<std::size_t>(k) * sizeof(float));
-      else
-        std::fill_n(b, k, 0.0f);
-    }
-    else // SplitMode::Crossover
-    {
-      for (int i = 0; i < k; ++i)
+      process_range(0, seg.split_col, seg.merge_col, a, k, di_l);
+      process_range(1, seg.split_col, seg.merge_col, b, k, di_l);
+
+      // Automatic PDC for this segment.
+      const int par_lat_a = range_latency(0, seg.split_col, seg.merge_col);
+      const int par_lat_b = range_latency(1, seg.split_col, seg.merge_col);
+      const int pdc_a = std::max(0, par_lat_b - par_lat_a);
+      const int pdc_b = std::max(0, par_lat_a - par_lat_b);
+      if (pdc_a > 0)
       {
-        const float x = src_l ? src_l[i] : 0.0f;
-        crossover_.process_sample(x, a[i], b[i]);
+        auto& dl = seg_pdc_a_[static_cast<std::size_t>(seg_idx)];
+        for (int i = 0; i < k; ++i) a[i] = dl.process_integer(a[i], pdc_a);
       }
-      crossover_.flush_tiny_state();
+      if (pdc_b > 0)
+      {
+        auto& dl = seg_pdc_b_[static_cast<std::size_t>(seg_idx)];
+        for (int i = 0; i < k; ++i) b[i] = dl.process_integer(b[i], pdc_b);
+      }
+
+      const bool is_last_seg = (s_ord == num_active_segs - 1);
+      if (is_last_seg)
+      {
+        phase_capture_.push(a, b, k);
+        float* aa = buf_aligned_a_.data();
+        float* bb = buf_aligned_b_.data();
+        const bool use_align_a = (align_a_samples_.current() > 1e-4f || align_a_samples_.is_smoothing());
+        const bool use_align_b = (align_b_samples_.current() > 1e-4f || align_b_samples_.is_smoothing());
+        for (int i = 0; i < k; ++i)
+        {
+          const float da = align_a_samples_.next();
+          const float db = align_b_samples_.next();
+          const float va = use_align_a ? align_a_.process_fractional(a[i], da) : a[i];
+          const float vb = (use_align_b ? align_b_.process_fractional(b[i], db) : b[i]) * pol_b;
+          aa[i] = va;
+          bb[i] = vb;
+          const float sa = va * gain_a_.next();
+          const float sb = vb * gain_b_.next();
+          pl[i] = sa * pan_al + sb * pan_bl;
+          pr[i] = sa * pan_ar + sb * pan_br;
+        }
+        corr_meter_.process(aa, bb, k);
+        stereo_out_valid = true;
+      }
+      else
+      {
+        // Intermediate segment merges back to mono Row 0 for downstream blocks/splits.
+        for (int i = 0; i < k; ++i)
+          a[i] = 0.5f * (a[i] + b[i]);
+      }
+
+      col = seg.merge_col;
     }
 
-    // 2. Process Path A and Path B independently.
-    process_path(0, a, k);
-    process_path(1, b, k);
-
-    // 3. Automatic Path Delay Compensation (exact integer delay on the shorter path).
-    if (pdc_delay_a > 0)
+    const bool has_post = (col < kMaxCols) && range_has_enabled(0, col, kMaxCols);
+    if (has_post && stereo_out_valid)
     {
       for (int i = 0; i < k; ++i)
-        a[i] = pdc_a_.process_integer(a[i], pdc_delay_a);
+        a[i] = 0.5f * (pl[i] + pr[i]);
+      process_range(0, col, kMaxCols, a, k, di_l);
+      if (out_l) std::memcpy(out_l + offset, a, static_cast<std::size_t>(k) * sizeof(float));
+      if (out_r) std::memcpy(out_r + offset, a, static_cast<std::size_t>(k) * sizeof(float));
     }
-    if (pdc_delay_b > 0)
+    else if (stereo_out_valid)
     {
-      for (int i = 0; i < k; ++i)
-        b[i] = pdc_b_.process_integer(b[i], pdc_delay_b);
+      if (out_l) std::memcpy(out_l + offset, pl, static_cast<std::size_t>(k) * sizeof(float));
+      if (out_r) std::memcpy(out_r + offset, pr, static_cast<std::size_t>(k) * sizeof(float));
     }
-
-    // 4. Feed PhaseCaptureBuffer with post-PDC, pre-user-align signals (so Auto Phase Align
-    //    always computes absolute alignment and never double-applies prior offsets).
-    phase_capture_.push(a, b, k);
-
-    // 5. Apply Merge fractional phase alignment delay & polarity, feed live CorrelationMeter,
-    //    then pan and sum to stereo output.
-    float* aa = buf_aligned_a_.data();
-    float* bb = buf_aligned_b_.data();
-    const bool use_align_a = (align_a_samples_.current() > 1e-4f || align_a_samples_.is_smoothing());
-    const bool use_align_b = (align_b_samples_.current() > 1e-4f || align_b_samples_.is_smoothing());
-
-    for (int i = 0; i < k; ++i)
+    else
     {
-      const float da = align_a_samples_.next();
-      const float db = align_b_samples_.next();
-      const float va = use_align_a ? align_a_.process_fractional(a[i], da) : a[i];
-      const float vb = (use_align_b ? align_b_.process_fractional(b[i], db) : b[i]) * pol_b;
-      aa[i] = va;
-      bb[i] = vb;
-
-      const float sa = va * gain_a_.next();
-      const float sb = vb * gain_b_.next();
-      if (out_l) out_l[offset + i] = sa * pan_al + sb * pan_bl;
-      if (out_r) out_r[offset + i] = sa * pan_ar + sb * pan_br;
+      if (col < kMaxCols)
+        process_range(0, col, kMaxCols, a, k, di_l);
+      if (out_l) std::memcpy(out_l + offset, a, static_cast<std::size_t>(k) * sizeof(float));
+      if (out_r) std::memcpy(out_r + offset, a, static_cast<std::size_t>(k) * sizeof(float));
     }
-
-    corr_meter_.process(aa, bb, k);
 
     offset += k;
   }

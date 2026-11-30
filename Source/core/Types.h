@@ -9,7 +9,8 @@ namespace namevo::core
 enum class BlockKind : uint8_t
 {
   Nam = 0,
-  Ir = 1
+  Ir = 1,
+  Gate = 2
 };
 
 enum class SplitMode : uint8_t

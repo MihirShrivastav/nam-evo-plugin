@@ -114,14 +114,15 @@ RigPreset PresetManager::make_template(RigTemplate tmpl)
   {
     p.name = "Dual Blended Cab";
     p.split.mode = core::SplitMode::Y;
+    p.split.split_col = 1;
+    p.split.merge_col = 2;
     p.merge.pan_a = 0.0f;
     p.merge.pan_b = 0.0f;
+    // Single NAM amp at Col 0 -> splits into two parallel IR cabinets at Col 1!
     p.slots[0][0].enabled = true;
     p.slots[0][0].kind = core::BlockKind::Nam;
     p.slots[0][1].enabled = true;
     p.slots[0][1].kind = core::BlockKind::Ir;
-    p.slots[1][0].enabled = true;
-    p.slots[1][0].kind = core::BlockKind::Nam;
     p.slots[1][1].enabled = true;
     p.slots[1][1].kind = core::BlockKind::Ir;
   }
@@ -183,6 +184,8 @@ juce::String PresetManager::to_json(const RigPreset& preset, const AssetLibrary*
     auto* sp = new juce::DynamicObject();
     sp->setProperty("mode", static_cast<int>(preset.split.mode));
     sp->setProperty("crossover_hz", preset.split.crossover_hz);
+    sp->setProperty("split_col", preset.split.split_col);
+    sp->setProperty("merge_col", preset.split.merge_col);
     root->setProperty("split", juce::var(sp));
 
     auto* m = new juce::DynamicObject();
@@ -273,6 +276,8 @@ bool PresetManager::from_json(const juce::String& json_text,
   {
     p.split.mode = static_cast<core::SplitMode>(static_cast<int>(sp->getProperty("mode")));
     if (sp->hasProperty("crossover_hz")) p.split.crossover_hz = static_cast<float>(sp->getProperty("crossover_hz"));
+    if (sp->hasProperty("split_col")) p.split.split_col = static_cast<int>(sp->getProperty("split_col"));
+    if (sp->hasProperty("merge_col")) p.split.merge_col = static_cast<int>(sp->getProperty("merge_col"));
   }
 
   if (const auto* m = root->getProperty("merge").getDynamicObject())

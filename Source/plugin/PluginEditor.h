@@ -1,22 +1,79 @@
 #pragma once
 
+#include <memory>
+
 #include <juce_audio_processors/juce_audio_processors.h>
+
+#include "ui/Layout.h"
+#include "ui/Painter.h"
 
 namespace namevo::plugin
 {
 class NamEvoAudioProcessor;
 
-class NamEvoAudioProcessorEditor final : public juce::AudioProcessorEditor
+class NamEvoAudioProcessorEditor final : public juce::AudioProcessorEditor,
+                                         public juce::FileDragAndDropTarget,
+                                         private juce::Timer
 {
 public:
   explicit NamEvoAudioProcessorEditor(NamEvoAudioProcessor& processor);
-  ~NamEvoAudioProcessorEditor() override = default;
+  ~NamEvoAudioProcessorEditor() override;
 
   void paint(juce::Graphics& g) override;
   void resized() override;
 
+  void mouseMove(const juce::MouseEvent& e) override;
+  void mouseDown(const juce::MouseEvent& e) override;
+  void mouseDrag(const juce::MouseEvent& e) override;
+  void mouseUp(const juce::MouseEvent& e) override;
+  void mouseDoubleClick(const juce::MouseEvent& e) override;
+  void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+  bool keyPressed(const juce::KeyPress& key) override;
+
+  // Drag-and-drop .nam or .wav directly onto any slot card.
+  bool isInterestedInFileDrag(const juce::StringArray& files) override;
+  void fileDragMove(const juce::StringArray& files, int x, int y) override;
+  void fileDragExit(const juce::StringArray& files) override;
+  void filesDropped(const juce::StringArray& files, int x, int y) override;
+
+  // Test/snapshot helpers.
+  void set_snapshot_view(ui::InspectorTarget target, int path, int slot, ui::OverlayKind overlay,
+                         const juce::String& preset_title = {});
+  void refresh_state();
+
 private:
+  enum class DragMode { None, Knob, Block, SplitHandle, MergeHandle };
+
+  void timerCallback() override;
+  juce::Point<float> to_design(juce::Point<float> px) const noexcept;
+  void rebuild_inspector_controls();
+  void handle_pill_click(const juce::String& id);
+  void open_folder_picker();
+  void open_single_file_picker();
+  void step_slot_asset(int path, int slot, int delta);
+
   NamEvoAudioProcessor& processor_;
+  ui::Fonts fonts_;
+  ui::EditorViewState state_;
+
+  // Active mouse drag state (knob, block card, or S/M junction handle).
+  DragMode drag_mode_ = DragMode::None;
+  int dragging_split_idx_ = 0;
+  int selected_split_idx_ = 0;
+  int selected_stereo_lane_ = -1;
+  int dragging_stereo_lane_ = -1;
+  juce::String dragging_param_;
+  float drag_start_x_ = 0.0f;
+  float drag_start_y_ = 0.0f;
+  float drag_start_norm_ = 0.0f;
+  int pending_drag_row_ = -1;
+  int pending_drag_col_ = -1;
+
+  // Active template index for < / > stepping in top bar, and interface calibration preset index.
+  int template_idx_ = 0;
+  int iface_preset_idx_ = 0;
+
+  std::unique_ptr<juce::FileChooser> folder_chooser_;
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(NamEvoAudioProcessorEditor)
 };
