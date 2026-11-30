@@ -1,0 +1,212 @@
+#pragma once
+
+#include <array>
+#include <string>
+#include <vector>
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include "core/Metering.h"
+#include "core/NoiseGate.h"
+#include "core/PhaseAligner.h"
+#include "core/ResourceMonitor.h"
+#include "core/SignalGraph.h"
+#include "core/Tuner.h"
+#include "core/Types.h"
+#include "plugin/AssetLibrary.h"
+#include "ui/Layout.h"
+#include "ui/Palette.h"
+
+namespace namevo::ui
+{
+struct Fonts
+{
+  juce::Typeface::Ptr sans_regular;
+  juce::Typeface::Ptr sans_medium;
+  juce::Typeface::Ptr sans_semibold;
+  juce::Typeface::Ptr mono_regular;
+  juce::Typeface::Ptr mono_medium;
+
+  static Fonts load();
+  juce::Font sans(float size, int weight = 400) const;
+  juce::Font mono(float size, bool medium = false) const;
+};
+
+struct KnobView
+{
+  RectF rect;
+  juce::String param_id;
+  juce::String label;
+  juce::String value_text;
+  float norm = 0.5f;
+  float default_norm = 0.5f;
+  uint32_t accent = palette::namAmber;
+  bool bipolar = false;
+  bool hovered = false;
+  bool dragging = false;
+  bool disabled = false;
+  bool has_card = true;
+};
+
+enum class PillIcon
+{
+  None = 0,
+  Folder,
+  Tuner,
+  Power,
+  Trash,
+  Prev,
+  Next,
+  Cpu,
+  SpeakerOn,
+  SpeakerMuted
+};
+
+enum class PillStyle
+{
+  Normal = 0,
+  CapsuleSeg = 1,
+  MiniPower = 2,
+  MiniSeg = 3
+};
+
+struct PillView
+{
+  RectF rect;
+  juce::String id;
+  juce::String label;
+  bool active = false;
+  uint32_t accent = palette::white;
+  bool hovered = false;
+  PillIcon icon = PillIcon::None;
+  PillStyle style = PillStyle::Normal;
+  uint32_t border_colour = 0;
+};
+
+struct GroupBoxView
+{
+  RectF rect;
+  juce::String tag;
+};
+
+struct CapsuleBgView
+{
+  RectF rect;
+  uint32_t bg = palette::card;
+};
+
+struct SlotCardView
+{
+  bool enabled = false;
+  core::BlockKind kind = core::BlockKind::Nam;
+  bool bypassed = false;
+  bool has_asset = false;
+  juce::String title;
+  juce::String subtitle;
+};
+
+struct LibraryRow
+{
+  bool is_folder = false;
+  bool is_root = false;
+  bool is_active = false;
+  bool has_active_child = false;
+  juce::String name;
+  juce::String full_path;
+  juce::String meta;
+};
+
+struct EditorViewState
+{
+  juce::String preset_name = "Single Amp + Cab";
+  int active_ab = 0;
+  bool stereo_input = false;
+  core::SplitMode split_mode = core::SplitMode::Off;
+  int split_col = 0;
+  int merge_col = core::SignalGraph::kMaxCols;
+  std::array<core::SplitSegment, core::SignalGraph::kMaxSplits> split_segments{};
+  std::array<core::SplitSegment, 2> stereo_splits{};
+  int selected_split_idx = 0;
+  int selected_stereo_lane = -1; // -1 = Mono split, 0 = Stereo L split, 1 = Stereo R split
+  float phase_correlation = 1.0f;
+  core::AlignmentResult last_phase{};
+
+  InspectorTarget selected_target = InspectorTarget::Slot;
+  int selected_path = 0;
+  int selected_slot = 0;
+
+  OverlayKind open_overlay = OverlayKind::None;
+  plugin::AssetKind library_tab = plugin::AssetKind::Nam;
+  juce::String library_search;
+  bool library_search_focused = false;
+  juce::String library_current_dir;
+  std::vector<juce::String> library_breadcrumbs;
+  juce::String library_count_text;
+  std::vector<juce::String> library_roots;
+  std::vector<LibraryRow> library_rows;
+  int library_scroll = 0;
+
+  // Live telemetry snapshots.
+  core::MeterSnapshot in_meter{};
+  core::MeterSnapshot out_meter{};
+  core::LufsSnapshot lufs{};
+  core::ResourceSnapshot resource{};
+  core::NoiseGateTelemetry gate_tel{};
+  core::TunerResult tuner{};
+  float limiter_gr_db = 0.0f;
+  bool limiter_enabled = true;
+  bool input_muted = false;
+  bool gate_enabled = false;
+  bool gate_multiband = false;
+
+  std::array<std::array<SlotCardView, core::SignalGraph::kMaxCols>, core::SignalGraph::kMaxRows> slots{};
+
+  // Current Inspector dynamic controls.
+  juce::String inspector_title;
+  juce::String inspector_subtitle;
+  std::vector<GroupBoxView> inspector_groups;
+  std::vector<CapsuleBgView> inspector_capsules;
+  std::vector<PillView> inspector_pills;
+  std::vector<KnobView> inspector_knobs;
+
+  // Hover, file-drop, and block-drag state.
+  juce::String hovered_id;
+  bool file_drag_hover = false;
+  int drop_target_path = -1;
+  int drop_target_slot = -1;
+
+  bool dragging_block = false;
+  int drag_src_row = -1;
+  int drag_src_col = -1;
+  float drag_cursor_x = 0.0f;
+  float drag_cursor_y = 0.0f;
+  int drag_hover_row = -1;
+  int drag_hover_col = -1;
+};
+
+class Painter
+{
+public:
+  static juce::Rectangle<float> to_juce(const RectF& r) noexcept
+  {
+    return {r.x, r.y, r.w, r.h};
+  }
+
+  static void paint_all(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st);
+
+private:
+  static void paint_top_bar(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st);
+  static void paint_signal_chain(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st);
+  static void paint_inspector(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st);
+  static void paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st);
+
+  static void draw_nam_icon(juce::Graphics& g, float cx, float cy, uint32_t colour, float scale = 1.0f);
+  static void draw_ir_icon(juce::Graphics& g, float cx, float cy, uint32_t colour, float scale = 1.0f);
+  static void draw_gate_icon(juce::Graphics& g, float cx, float cy, uint32_t colour, float scale = 1.0f);
+  static void draw_glyph(juce::Graphics& g, PillIcon icon, float cx, float cy, uint32_t colour);
+  static void draw_pill(juce::Graphics& g, const Fonts& fonts, const PillView& p, bool mono = false);
+  static void draw_knob(juce::Graphics& g, const Fonts& fonts, const KnobView& k);
+  static void draw_h_meter(juce::Graphics& g, const Fonts& fonts, const RectF& r, const char* tag, float level_db, bool clipped);
+  static void draw_correlation_bar(juce::Graphics& g, const RectF& r, float corr);
+};
+} // namespace namevo::ui

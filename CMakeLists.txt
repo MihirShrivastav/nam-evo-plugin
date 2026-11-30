@@ -133,12 +133,27 @@ if(NAMEVO_BUILD_TESTS)
   else()
     add_test(NAME nam_evo_core COMMAND nam_evo_core_tests)
   endif()
+
+  add_executable(nam_evo_ui_tests Tests/UiLogicTests.cpp Source/ui/KnobLogic.h Source/ui/Layout.h)
+  target_compile_features(nam_evo_ui_tests PRIVATE cxx_std_20)
+  target_include_directories(nam_evo_ui_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/Source")
+  namevo_apply_warnings(nam_evo_ui_tests)
+  add_test(NAME nam_evo_ui COMMAND nam_evo_ui_tests)
 endif()
 
 # -------------------------------------------------------------------------------------------------
 # JUCE Plugin (VST3 + Standalone)
 # -------------------------------------------------------------------------------------------------
 if(NAMEVO_BUILD_PLUGIN)
+  juce_add_binary_data(NamEvoAssets
+    NAMESPACE NamEvoAssets
+    HEADER_NAME "NamEvoAssets.h"
+    SOURCES
+      Source/ui/fonts/ChakraPetch-Regular.ttf
+      Source/ui/fonts/ChakraPetch-Medium.ttf
+      Source/ui/fonts/ChakraPetch-SemiBold.ttf
+  )
+
   juce_add_plugin(NAMEvo
     COMPANY_NAME "Mihir Shrivastava"
     BUNDLE_ID "com.mihirshrivastava.namevo"
@@ -154,6 +169,11 @@ if(NAMEVO_BUILD_PLUGIN)
   )
 
   set(NAMEVO_PLUGIN_SOURCES
+    Source/ui/Palette.h
+    Source/ui/KnobLogic.h
+    Source/ui/Layout.h
+    Source/ui/Painter.h
+    Source/ui/Painter.cpp
     Source/plugin/AssetLibrary.h
     Source/plugin/AssetLibrary.cpp
     Source/plugin/PresetManager.h
@@ -178,6 +198,7 @@ if(NAMEVO_BUILD_PLUGIN)
 
   target_link_libraries(NAMEvo PRIVATE
     nam_evo_core
+    NamEvoAssets
     juce::juce_audio_utils
     juce::juce_audio_processors
     juce::juce_gui_basics
@@ -199,6 +220,7 @@ if(NAMEVO_BUILD_PLUGIN)
     namevo_apply_warnings(nam_evo_plugin_smoke)
     target_link_libraries(nam_evo_plugin_smoke PRIVATE
       nam_evo_core
+      NamEvoAssets
       juce::juce_audio_utils
       juce::juce_audio_processors
       juce::juce_gui_basics
@@ -209,5 +231,26 @@ if(NAMEVO_BUILD_PLUGIN)
     else()
       add_test(NAME nam_evo_plugin COMMAND nam_evo_plugin_smoke)
     endif()
+
+    juce_add_console_app(nam_evo_ui_snapshot PRODUCT_NAME "nam_evo_ui_snapshot")
+    target_sources(nam_evo_ui_snapshot PRIVATE
+      Tests/UiSnapshot.cpp
+      ${NAMEVO_PLUGIN_SOURCES}
+    )
+    target_compile_features(nam_evo_ui_snapshot PRIVATE cxx_std_20)
+    target_compile_definitions(nam_evo_ui_snapshot PRIVATE
+      JUCE_WEB_BROWSER=0
+      JUCE_USE_CURL=0
+      JUCE_STANDALONE_APPLICATION=1
+    )
+    namevo_apply_warnings(nam_evo_ui_snapshot)
+    target_link_libraries(nam_evo_ui_snapshot PRIVATE
+      nam_evo_core
+      NamEvoAssets
+      juce::juce_audio_utils
+      juce::juce_audio_processors
+      juce::juce_gui_basics
+      juce::juce_recommended_config_flags
+    )
   endif()
 endif()

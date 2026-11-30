@@ -56,6 +56,10 @@ public:
   void load_ir_async(int path, int slot, const juce::String& file_path);
   [[nodiscard]] juce::String slot_asset_path(int path, int slot) const;
 
+  // Direct manipulation on the 2x6 grid (swaps/moves params + loaded model/IR;
+  // dragging from Row 0 -> Row 1 auto-splits; emptying Row 1 auto-collapses to Series).
+  void move_or_swap_slot(int from_row, int from_col, int to_row, int to_col);
+
   // Instant A/B snapshot compare.
   void set_active_ab(int ab_index);
   void toggle_ab() { set_active_ab(1 - active_ab_); }
@@ -110,6 +114,18 @@ private:
     std::atomic<float>* ir_pol = nullptr;
     std::atomic<float>* ir_delay = nullptr;
     std::atomic<float>* ir_mix = nullptr;
+    // Gate
+    std::atomic<float>* gate_bypass = nullptr;
+    std::atomic<float>* gate_mb = nullptr;
+    std::atomic<float>* gate_preset = nullptr;
+    std::atomic<float>* gate_raw_key = nullptr;
+    std::atomic<float>* gate_thresh = nullptr;
+    std::atomic<float>* gate_hyst = nullptr;
+    std::atomic<float>* gate_range = nullptr;
+    std::atomic<float>* gate_hold = nullptr;
+    std::atomic<float>* gate_rel = nullptr;
+    std::atomic<float>* gate_mb_red = nullptr;
+    std::array<std::atomic<float>*, 4> gate_mb_t{};
   };
 
   void cache_param_pointers();
@@ -124,6 +140,7 @@ private:
   WorkerThread worker_;
 
   // Cached raw atomic parameter pointers (zero lookup overhead on audio thread).
+  std::atomic<float>* p_in_mute_ = nullptr;
   std::atomic<float>* p_in_calib_on_ = nullptr;
   std::atomic<float>* p_iface_dbu_ = nullptr;
   std::atomic<float>* p_out_norm_on_ = nullptr;
@@ -131,6 +148,7 @@ private:
   std::atomic<float>* p_in_trim_ = nullptr;
   std::atomic<float>* p_out_trim_ = nullptr;
   std::atomic<float>* p_limiter_on_ = nullptr;
+  std::atomic<float>* p_limiter_ceil_ = nullptr;
 
   std::atomic<float>* p_gate_on_ = nullptr;
   std::atomic<float>* p_gate_mb_ = nullptr;
@@ -143,8 +161,20 @@ private:
   std::atomic<float>* p_gate_mb_red_ = nullptr;
   std::array<std::atomic<float>*, 4> p_gate_mb_t_{};
 
+  std::atomic<float>* p_stereo_input_ = nullptr;
   std::atomic<float>* p_split_mode_ = nullptr;
   std::atomic<float>* p_split_xover_ = nullptr;
+  std::atomic<float>* p_split_col_ = nullptr;
+  std::atomic<float>* p_merge_col_ = nullptr;
+  struct ExtraSplitPtrs
+  {
+    std::atomic<float>* en = nullptr;
+    std::atomic<float>* mode = nullptr;
+    std::atomic<float>* sc = nullptr;
+    std::atomic<float>* mc = nullptr;
+  };
+  std::array<ExtraSplitPtrs, 2> p_extra_splits_{};
+  std::array<ExtraSplitPtrs, 2> p_stereo_splits_{};
   std::atomic<float>* p_merge_lvl_a_ = nullptr;
   std::atomic<float>* p_merge_lvl_b_ = nullptr;
   std::atomic<float>* p_merge_pan_a_ = nullptr;
@@ -158,15 +188,15 @@ private:
   std::atomic<float>* p_merge_del_b_ = nullptr;
   std::atomic<float>* p_merge_blend_ = nullptr;
 
-  std::array<std::array<SlotParamPtrs, core::SignalGraph::kMaxBlocksPerPath>, 2> slot_ptrs_{};
+  std::array<std::array<SlotParamPtrs, core::SignalGraph::kMaxBlocksPerPath>, core::SignalGraph::kMaxRows> slot_ptrs_{};
 
   // Lock-free IR swap queue from worker -> audio thread.
   core::SpscQueue<PendingIrSwap, 32> ir_swap_queue_;
 
   // Control/message-thread state protected by state_mutex_.
   mutable std::mutex state_mutex_;
-  std::array<std::array<juce::String, core::SignalGraph::kMaxBlocksPerPath>, 2> slot_asset_paths_{};
-  std::array<std::array<std::vector<float>, core::SignalGraph::kMaxBlocksPerPath>, 2> slot_ir_waveforms_{};
+  std::array<std::array<juce::String, core::SignalGraph::kMaxBlocksPerPath>, core::SignalGraph::kMaxRows> slot_asset_paths_{};
+  std::array<std::array<std::vector<float>, core::SignalGraph::kMaxBlocksPerPath>, core::SignalGraph::kMaxRows> slot_ir_waveforms_{};
   core::AlignmentResult last_phase_result_{};
   bool phase_auto_apply_ = true;
 
