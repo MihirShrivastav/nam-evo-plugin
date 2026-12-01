@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build & Package Windows x64 (VST3 + Standalone + Setup)
+    runs-on: windows-2022
+    timeout-minutes: 35
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}"
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          $clean = $tag.TrimStart('v')
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "version=$clean" >> $env:GITHUB_OUTPUT
+
+      - name: Configure
+        run: cmake -S . -B build -DNAMEVO_WERROR=ON
+
+      - name: Build Release
+        run: cmake --build build --config Release --parallel
+
+      - name: Run Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package Portable Archives & Windows Installer
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $ver = "${{ steps.ver.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist, stage_vst3, stage_standalone | Out-Null
+
+          $installNote = @"
+          NAM Evo $tag (Windows x64)
+          ==========================
+
+          VST3 Plugin:
+            Copy the "NAM Evo.vst3" folder into:
+              C:\Program Files\Common Files\VST3\
+            Then rescan plugins in your DAW.
+
+          Ableton Live HiDPI Tip:
+            Right-click "NAM Evo" in Ableton's plugin browser and uncheck
+            "Auto-Scale Plugin Window" for native laptop DPI sharpness.
+
+          Standalone App:
+            Run "NAM Evo.exe" directly (no Visual C++ Redistributable required).
+
+          Requirements:
+            - Windows 10/11 (64-bit)
+            - x86-64 CPU with AVX2 and FMA
+            - NAM A2 models (.nam)
+          "@
+
+          # 1. Portable VST3 zip
+          Copy-Item -Recurse -Force "build\NAMEvo_artefacts\Release\VST3\NAM Evo.vst3" "stage_vst3\NAM Evo.vst3"
+          Set-Content -Path "stage_vst3\INSTALL.txt" -Value $installNote -Encoding UTF8
+          Compress-Archive -Path "stage_vst3\*" -DestinationPath "dist\NAM-Evo-$tag-Windows-x64-VST3.zip" -Force
+
+          # 2. Portable Standalone zip
+          Copy-Item -Force "build\NAMEvo_artefacts\Release\Standalone\NAM Evo.exe" "stage_standalone\NAM Evo.exe"
+          Set-Content -Path "stage_standalone\INSTALL.txt" -Value $installNote -Encoding UTF8
+          Compress-Archive -Path "stage_standalone\*" -DestinationPath "dist\NAM-Evo-$tag-Windows-x64-Standalone.zip" -Force
+
+          # 3. Inno Setup Windows Installer (.exe)
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidate = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $candidate) { $iscc = $candidate }
+          }
+          if ($iscc) {
+            & $iscc "/DAppVersion=$ver" "/DBuildDir=$PWD\build" "/DOutDir=$PWD\dist" "installer\NAM-Evo.iss"
+          } else {
+            Write-Warning "Inno Setup (ISCC) not found on runner; skipping Setup.exe."
+          }
+
+          # 4. SHA-256 Checksums
+          Get-ChildItem "dist\*" -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          } | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding UTF8
+
+          Get-ChildItem "dist"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: NAM Evo ${{ steps.ver.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## Downloads (Windows x64)
+            - **Installer (recommended):** `NAM-Evo-${{ steps.ver.outputs.tag }}-Windows-x64-Setup.exe` — installs the VST3 plugin into `C:\Program Files\Common Files\VST3\` and/or the Standalone app into Program Files.
+            - **Portable VST3:** `NAM-Evo-${{ steps.ver.outputs.tag }}-Windows-x64-VST3.zip` — unzip `NAM Evo.vst3` into `C:\Program Files\Common Files\VST3\`.
+            - **Portable Standalone:** `NAM-Evo-${{ steps.ver.outputs.tag }}-Windows-x64-Standalone.zip` — unzip and run `NAM Evo.exe` directly.
+
+            > **Ableton Live HiDPI Tip:** Right-click **NAM Evo** in Ableton's plugin browser and uncheck **Auto-Scale Plugin Window** for crisp native laptop DPI scaling.
+
+            ### Requirements
+            - Windows 10 / 11 (64-bit) with an **x86-64 AVX2 + FMA** CPU
+            - **NAM A2** models (`.nam`)
+          files: |
+            dist/*.exe
+            dist/*.zip
+            dist/SHA256SUMS.txt
