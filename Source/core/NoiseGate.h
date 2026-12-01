@@ -21,11 +21,11 @@ struct NoiseGateParams
 
   // Simple gate parameters (keyed from raw pre-amp DI).
   float threshold_db = -55.0f;     // -90..-10 dB
-  float hysteresis_db = 6.0f;      // 0..18 dB
+  float hysteresis_db = 3.0f;      // 0..18 dB (Tight default)
   float range_db = -120.0f;        // -120 (hard gate -> exact +0.0f) .. 0 dB
   GatePreset preset = GatePreset::Tight;
-  float hold_ms = 20.0f;           // used when preset == Custom
-  float release_ms = 50.0f;        // used when preset == Custom
+  float hold_ms = 15.0f;           // 0..500 ms (Tight default)
+  float release_ms = 35.0f;        // 5..1000 ms (Tight default)
 
   // Advanced 4-band denoiser parameters (Bertom-style targeted band reduction):
   // Band 0: < 120 Hz (Hum/Rumble), Band 1: 120-800 Hz (Low-Mid),

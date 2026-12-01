@@ -59,7 +59,8 @@ enum class PillIcon
   Next,
   Cpu,
   SpeakerOn,
-  SpeakerMuted
+  SpeakerMuted,
+  Save
 };
 
 enum class PillStyle
@@ -116,9 +117,43 @@ struct LibraryRow
   juce::String meta;
 };
 
+enum class PresetInlineMode
+{
+  None = 0,
+  SaveAs = 1,
+  NewFolder = 2
+};
+
+struct PresetRowView
+{
+  bool is_folder = false;
+  bool is_template = false;
+  bool is_active = false;
+  bool has_active_child = false;
+  int template_index = -1;
+  juce::String name;
+  juce::String folder_name;
+  juce::String full_path;
+  juce::String meta;
+};
+
 struct EditorViewState
 {
   juce::String preset_name = "Single Amp + Cab";
+  bool preset_dirty = false;
+  bool preset_is_user = false;
+  juce::String preset_active_path;
+  int preset_tab = 0; // 0 = User, 1 = Templates
+  juce::String preset_current_folder; // empty = root folders list
+  juce::String preset_search;
+  PresetInlineMode preset_inline_mode = PresetInlineMode::None;
+  juce::String preset_input_text;
+  int preset_save_folder_idx = 0;
+  std::vector<juce::String> preset_folders;
+  std::vector<PresetRowView> preset_rows;
+  int preset_scroll = 0;
+  juce::String preset_toast;
+  int preset_toast_ticks = 0;
   int active_ab = 0;
   bool stereo_input = false;
   core::SplitMode split_mode = core::SplitMode::Off;
@@ -156,6 +191,7 @@ struct EditorViewState
   float limiter_gr_db = 0.0f;
   bool limiter_enabled = true;
   bool input_muted = false;
+  bool output_muted = false;
   bool gate_enabled = false;
   bool gate_multiband = false;
 

@@ -69,6 +69,14 @@ public:
   [[nodiscard]] RigPreset capture_preset(const juce::String& name = "Current") const;
   void apply_preset(const RigPreset& preset);
   void apply_template(RigTemplate tmpl);
+  bool load_user_preset(const juce::File& file);
+  bool save_user_preset(const juce::File& file, const juce::String& name);
+
+  [[nodiscard]] juce::String active_preset_name() const { return active_preset_name_; }
+  [[nodiscard]] juce::File active_preset_file() const { return active_preset_file_; }
+  [[nodiscard]] bool active_preset_is_user() const noexcept { return active_preset_is_user_; }
+  [[nodiscard]] bool preset_dirty() const noexcept { return preset_dirty_; }
+  void mark_preset_dirty() noexcept { preset_dirty_ = true; }
 
   // Smart Auto Phase Align (offline IR-to-IR if both paths have IRs and no NAMs,
   // otherwise arms 300 ms live capture and runs cross-correlation on worker thread).
@@ -141,6 +149,7 @@ private:
 
   // Cached raw atomic parameter pointers (zero lookup overhead on audio thread).
   std::atomic<float>* p_in_mute_ = nullptr;
+  std::atomic<float>* p_out_mute_ = nullptr;
   std::atomic<float>* p_in_calib_on_ = nullptr;
   std::atomic<float>* p_iface_dbu_ = nullptr;
   std::atomic<float>* p_out_norm_on_ = nullptr;
@@ -202,6 +211,10 @@ private:
 
   int active_ab_ = 0;
   std::array<RigPreset, 2> ab_snapshots_{};
+  juce::String active_preset_name_ = "Single Amp + Cab";
+  juce::File active_preset_file_;
+  bool active_preset_is_user_ = false;
+  bool preset_dirty_ = false;
   int last_reported_latency_ = 0;
   std::atomic<double> current_sr_{48000.0};
 

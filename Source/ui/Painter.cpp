@@ -48,40 +48,88 @@ juce::Font Fonts::mono(float size, bool medium) const
 void Painter::draw_nam_icon(juce::Graphics& g, float cx, float cy, uint32_t colour, float s)
 {
   g.setColour(col(colour));
-  const juce::Rectangle<float> box(cx - 20.0f * s, cy - 13.0f * s, 40.0f * s, 26.0f * s);
-  g.drawRoundedRectangle(box, 4.0f * s, 2.1f * std::max(0.85f, s));
-  g.drawLine(box.getX() + 4.0f * s, cy - 1.5f * s, box.getRight() - 4.0f * s, cy - 1.5f * s, 1.7f * std::max(0.85f, s));
-  for (int i = -1; i <= 1; ++i)
-    g.fillEllipse(cx + static_cast<float>(i) * 9.5f * s - 2.1f * s, cy + 3.5f * s, 4.2f * s, 4.2f * s);
+  const float scale = s * 0.96f;
+  const float r = 3.1f * scale;
+  const float line_w = 1.65f * std::max(0.82f, s);
+  const float ring_w = 1.85f * std::max(0.82f, s);
+
+  struct Node { float x; float y; };
+  const Node nodes[6] = {
+    { cx - 13.5f * scale, cy - 7.8f * scale },  // 0: L top
+    { cx - 13.5f * scale, cy + 7.8f * scale },  // 1: L bot
+    { cx,                 cy - 13.0f * scale }, // 2: M top
+    { cx,                 cy },                 // 3: M mid
+    { cx,                 cy + 13.0f * scale }, // 4: M bot
+    { cx + 13.5f * scale, cy },                 // 5: R mid
+  };
+  constexpr int edges[9][2] = {
+    { 0, 2 }, { 0, 3 }, { 0, 4 },
+    { 1, 2 }, { 1, 4 },
+    { 3, 4 },
+    { 2, 5 }, { 3, 5 }, { 4, 5 },
+  };
+
+  for (const auto& e : edges)
+  {
+    const auto& a = nodes[e[0]];
+    const auto& b = nodes[e[1]];
+    const float dx = b.x - a.x;
+    const float dy = b.y - a.y;
+    const float dist = std::hypot(dx, dy);
+    if (dist <= r * 2.0f + 0.1f)
+      continue;
+    const float ux = dx / dist;
+    const float uy = dy / dist;
+    g.drawLine(a.x + ux * r, a.y + uy * r, b.x - ux * r, b.y - uy * r, line_w);
+  }
+  for (const auto& n : nodes)
+    g.drawEllipse(n.x - r, n.y - r, r * 2.0f, r * 2.0f, ring_w);
 }
 
 void Painter::draw_ir_icon(juce::Graphics& g, float cx, float cy, uint32_t colour, float s)
 {
   g.setColour(col(colour));
-  const juce::Rectangle<float> box(cx - 17.0f * s, cy - 17.0f * s, 34.0f * s, 34.0f * s);
-  g.drawRoundedRectangle(box, 4.0f * s, 2.1f * std::max(0.85f, s));
-  const float off = 7.0f * s;
-  const float r = 4.2f * s;
-  g.fillEllipse(cx - off - r, cy - off - r, r * 2.0f, r * 2.0f);
-  g.fillEllipse(cx + off - r, cy - off - r, r * 2.0f, r * 2.0f);
-  g.fillEllipse(cx - off - r, cy + off - r, r * 2.0f, r * 2.0f);
-  g.fillEllipse(cx + off - r, cy + off - r, r * 2.0f, r * 2.0f);
+  const float scale = s * 0.96f;
+  juce::Path p;
+  p.startNewSubPath(cx - 16.0f * scale, cy);
+  p.lineTo(cx - 11.5f * scale, cy);
+  p.lineTo(cx - 8.5f * scale, cy - 14.5f * scale);
+  p.lineTo(cx - 4.5f * scale, cy + 11.5f * scale);
+  p.lineTo(cx - 0.5f * scale, cy - 8.5f * scale);
+  p.lineTo(cx + 3.5f * scale, cy + 5.5f * scale);
+  p.lineTo(cx + 7.5f * scale, cy - 3.5f * scale);
+  p.lineTo(cx + 11.0f * scale, cy + 1.5f * scale);
+  p.lineTo(cx + 14.0f * scale, cy);
+  p.lineTo(cx + 16.0f * scale, cy);
+  g.strokePath(p, juce::PathStrokeType(2.1f * std::max(0.85f, s),
+                                       juce::PathStrokeType::curved,
+                                       juce::PathStrokeType::rounded));
 }
 
 void Painter::draw_gate_icon(juce::Graphics& g, float cx, float cy, uint32_t colour, float s)
 {
   g.setColour(col(colour));
-  const juce::Rectangle<float> box(cx - 17.0f * s, cy - 13.0f * s, 34.0f * s, 26.0f * s);
-  g.drawRoundedRectangle(box, 4.0f * s, 2.1f * std::max(0.85f, s));
-  for (float x = -11.0f; x <= 7.0f; x += 6.0f)
-    g.drawLine(cx + x * s, cy, cx + (x + 3.2f) * s, cy, 1.4f);
-  juce::Path p;
-  p.startNewSubPath(cx - 12.0f * s, cy + 7.0f * s);
-  p.lineTo(cx - 5.0f * s, cy + 7.0f * s);
-  p.lineTo(cx, cy - 7.5f * s);
-  p.lineTo(cx + 5.0f * s, cy + 7.0f * s);
-  p.lineTo(cx + 12.0f * s, cy + 7.0f * s);
-  g.strokePath(p, juce::PathStrokeType(1.9f * std::max(0.85f, s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+  const float scale = s * 0.96f;
+  const float stroke_w = 2.2f * std::max(0.85f, s);
+  const juce::PathStrokeType stroke(stroke_w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+
+  // Center acoustic barrier line.
+  juce::Path bar;
+  bar.startNewSubPath(cx, cy - 15.0f * scale);
+  bar.lineTo(cx, cy + 15.0f * scale);
+  g.strokePath(bar, stroke);
+
+  // Symmetric 2-arc sound waves on each side facing the barrier.
+  auto draw_arc = [&](float sign, float end_x, float end_y, float ctrl_x) {
+    juce::Path arc;
+    arc.startNewSubPath(cx + sign * end_x * scale, cy - end_y * scale);
+    arc.quadraticTo(cx + sign * ctrl_x * scale, cy, cx + sign * end_x * scale, cy + end_y * scale);
+    g.strokePath(arc, stroke);
+  };
+  draw_arc(-1.0f, 9.2f, 10.8f, 3.6f);
+  draw_arc(-1.0f, 14.2f, 6.5f, 10.0f);
+  draw_arc(1.0f, 9.2f, 10.8f, 3.6f);
+  draw_arc(1.0f, 14.2f, 6.5f, 10.0f);
 }
 
 void Painter::draw_glyph(juce::Graphics& g, PillIcon icon, float cx, float cy, uint32_t colour)
@@ -173,6 +221,19 @@ void Painter::draw_glyph(juce::Graphics& g, PillIcon icon, float cx, float cy, u
       g.drawLine(cx + 7.5f, cy - 2.5f, cx + 3.0f, cy + 2.5f, 1.6f);
     }
   }
+  else if (icon == PillIcon::Save)
+  {
+    juce::Path body;
+    body.startNewSubPath(cx - 5.5f, cy - 5.5f);
+    body.lineTo(cx + 3.2f, cy - 5.5f);
+    body.lineTo(cx + 5.5f, cy - 3.2f);
+    body.lineTo(cx + 5.5f, cy + 5.5f);
+    body.lineTo(cx - 5.5f, cy + 5.5f);
+    body.closeSubPath();
+    g.strokePath(body, juce::PathStrokeType(1.45f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.drawRect(cx - 3.0f, cy - 5.5f, 5.5f, 3.6f, 1.25f);
+    g.drawRect(cx - 3.2f, cy + 1.0f, 6.4f, 4.5f, 1.25f);
+  }
 }
 
 void Painter::paint_all(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st)
@@ -192,6 +253,7 @@ void Painter::paint_all(juce::Graphics& g, const Fonts& fonts, const EditorViewS
 void Painter::draw_pill(juce::Graphics& g, const Fonts& fonts, const PillView& p, bool mono)
 {
   const auto r = to_juce(p.rect);
+  const bool is_power_btn = (p.icon == PillIcon::Power && p.label.isEmpty());
   const bool light_fill = p.active && (p.accent == palette::white || p.accent == palette::gold || p.accent == palette::green);
 
   if (p.style == PillStyle::MiniPower)
@@ -208,24 +270,28 @@ void Painter::draw_pill(juce::Graphics& g, const Fonts& fonts, const PillView& p
     return;
   }
 
+  // Style C (Borderless Dark Cap + Accent Ink) for all segmented toggles.
   if (p.style == PillStyle::CapsuleSeg || p.style == PillStyle::MiniSeg)
   {
     const float rad = r.getHeight() * 0.5f;
     if (p.active)
     {
-      g.setColour(col(p.accent));
+      g.setColour(col(palette::capActive));
       g.fillRoundedRectangle(r, rad);
     }
-    const uint32_t ink = light_fill ? 0xFF0A0A0A : (p.active ? palette::text : (p.hovered ? palette::text : palette::textSub));
+    const uint32_t ink = p.active ? p.accent : (p.hovered ? palette::text : palette::textSub);
     g.setColour(col(ink));
-    const float fsz = (p.style == PillStyle::MiniSeg) ? 10.5f : 12.0f;
+    const float fsz = (p.style == PillStyle::MiniSeg) ? palette::type::caption : palette::type::control;
     g.setFont(fonts.sans(fsz, 600));
     g.drawText(p.label, r.toNearestInt(), juce::Justification::centred, true);
     return;
   }
 
-  // Borderless tonal pill (with optional accent border for Add Block buttons).
-  const uint32_t bg = p.active ? p.accent : (p.hovered ? palette::cardHover : palette::card);
+  // Block Power buttons keep vivid solid fill so ON/OFF is unmistakable; all other pills use Style C dark cap + accent ink.
+  const uint32_t bg = is_power_btn
+                          ? (p.active ? p.accent : (p.hovered ? palette::cardHover : palette::card))
+                          : (p.active ? (p.hovered ? palette::cardHover : palette::capActive)
+                                      : (p.hovered ? palette::cardHover : palette::card));
   g.setColour(col(bg));
   g.fillRoundedRectangle(r, 8.0f);
   if (p.border_colour != 0)
@@ -234,7 +300,9 @@ void Painter::draw_pill(juce::Graphics& g, const Fonts& fonts, const PillView& p
     g.drawRoundedRectangle(r, 8.0f, 1.4f);
   }
 
-  const uint32_t ink = light_fill ? 0xFF0A0A0A : (p.active ? palette::text : (p.hovered ? palette::text : palette::textSub));
+  const uint32_t ink = is_power_btn
+                           ? (light_fill ? 0xFF0A0A0A : (p.active ? palette::text : (p.hovered ? palette::text : palette::textSub)))
+                           : (p.active ? p.accent : (p.hovered ? palette::text : palette::textSub));
 
   if (p.icon != PillIcon::None && p.label.isEmpty())
   {
@@ -246,14 +314,14 @@ void Painter::draw_pill(juce::Graphics& g, const Fonts& fonts, const PillView& p
   {
     draw_glyph(g, p.icon, p.rect.x + 15.0f, p.rect.cy(), ink);
     g.setColour(col(ink));
-    g.setFont(mono ? fonts.mono(11.5f, true) : fonts.sans(12.5f, 500));
+    g.setFont(mono ? fonts.mono(palette::type::control, true) : fonts.sans(palette::type::control, p.active ? 600 : 500));
     g.drawText(p.label, juce::Rectangle<float>(p.rect.x + 28.0f, p.rect.y, p.rect.w - 32.0f, p.rect.h).toNearestInt(),
                juce::Justification::centredLeft, true);
     return;
   }
 
   g.setColour(col(ink));
-  g.setFont(mono ? fonts.mono(12.0f, true) : fonts.sans(12.5f, p.active ? 600 : 500));
+  g.setFont(mono ? fonts.mono(palette::type::control, true) : fonts.sans(palette::type::control, p.active ? 600 : 500));
   g.drawText(p.label, r.toNearestInt(), juce::Justification::centred, true);
 }
 
@@ -268,8 +336,8 @@ void Painter::draw_knob(juce::Graphics& g, const Fonts& fonts, const KnobView& k
 
   const float alpha = k.disabled ? 0.30f : 1.0f;
   const float cx = r.cx();
-  const float cy = r.y + 54.0f;
-  const float radius = 22.0f;
+  const float cy = r.y + 48.0f;
+  const float radius = 21.0f;
 
   constexpr float kStartAngle = -2.3561945f;
   constexpr float kEndAngle   =  2.3561945f;
@@ -298,24 +366,24 @@ void Painter::draw_knob(juce::Graphics& g, const Fonts& fonts, const KnobView& k
   }
 
   // Crisp pointer tick.
-  const float px0 = cx + std::sin(val_angle) * 6.5f;
-  const float py0 = cy - std::cos(val_angle) * 6.5f;
+  const float px0 = cx + std::sin(val_angle) * 6.0f;
+  const float py0 = cy - std::cos(val_angle) * 6.0f;
   const float px1 = cx + std::sin(val_angle) * (radius - 5.0f);
   const float py1 = cy - std::cos(val_angle) * (radius - 5.0f);
   g.setColour(col(palette::text).withAlpha(alpha));
   g.drawLine(px0, py0, px1, py1, 1.8f);
 
-  // Value readout + label (Inter Tight exclusively).
+  // Hierarchical 5-step typography: Value (14.5 px SemiBold) + Label (13.0 px Medium).
   g.setColour(col(palette::text).withAlpha(alpha));
-  g.setFont(fonts.sans(12.0f, 600));
+  g.setFont(fonts.sans(palette::type::value, 600));
   g.drawText(k.value_text,
-             juce::Rectangle<float>(r.x + 4.0f, r.bottom() - 40.0f, r.w - 8.0f, 16.0f).toNearestInt(),
+             juce::Rectangle<float>(r.x + 3.0f, r.bottom() - 43.0f, r.w - 6.0f, 19.0f).toNearestInt(),
              juce::Justification::centred, true);
 
   g.setColour(col(palette::textSub).withAlpha(alpha));
-  g.setFont(fonts.sans(11.5f, 500));
+  g.setFont(fonts.sans(palette::type::control, 500));
   g.drawText(k.label,
-             juce::Rectangle<float>(r.x + 4.0f, r.bottom() - 22.0f, r.w - 8.0f, 15.0f).toNearestInt(),
+             juce::Rectangle<float>(r.x + 3.0f, r.bottom() - 22.0f, r.w - 6.0f, 17.0f).toNearestInt(),
              juce::Justification::centred, true);
 }
 
@@ -323,8 +391,8 @@ void Painter::draw_h_meter(juce::Graphics& g, const Fonts& fonts, const RectF& r
                            const char* tag, float level_db, bool clipped)
 {
   g.setColour(col(palette::textSub));
-  g.setFont(fonts.mono(9.5f, true));
-  g.drawText(tag, juce::Rectangle<float>(r.x, r.y, 26.0f, r.h).toNearestInt(), juce::Justification::centredLeft);
+  g.setFont(fonts.mono(palette::type::caption, true));
+  g.drawText(tag, juce::Rectangle<float>(r.x, r.y, 28.0f, r.h).toNearestInt(), juce::Justification::centredLeft);
 
   const RectF bar{r.x + 30.0f, r.y + 3.5f, r.w - 30.0f, r.h - 7.0f};
   g.setColour(col(palette::trackBg));
@@ -369,40 +437,52 @@ void Painter::paint_top_bar(juce::Graphics& g, const Fonts& fonts, const EditorV
   // Brand wordmark.
   const auto br = Layout::brandRect();
   g.setColour(col(palette::text));
-  g.setFont(fonts.sans(18.5f, 600));
+  g.setFont(fonts.sans(palette::type::display, 600));
   g.drawText("NAM EVO", to_juce(br).toNearestInt(), juce::Justification::centredLeft);
 
-  // Preset stepper (< | Name | >).
+  // Preset stepper (< | Name • | > | Save).
   draw_pill(g, fonts, {Layout::presetPrevRect(), "preset_prev", "", false, palette::white, st.hovered_id == "preset_prev", PillIcon::Prev});
-  draw_pill(g, fonts, {Layout::presetNameRect(), "preset_name", st.preset_name,
-                       st.open_overlay == OverlayKind::Templates, palette::white, st.hovered_id == "preset_name"});
+  {
+    const auto pnr = Layout::presetNameRect();
+    const bool open = (st.open_overlay == OverlayKind::Templates);
+    draw_pill(g, fonts, {pnr, "preset_name", st.preset_name, open, palette::white, st.hovered_id == "preset_name"});
+    if (st.preset_dirty)
+    {
+      g.setColour(col(palette::text));
+      g.fillEllipse(pnr.right() - 12.0f, pnr.cy() - 3.0f, 6.0f, 6.0f);
+    }
+  }
   draw_pill(g, fonts, {Layout::presetNextRect(), "preset_next", "", false, palette::white, st.hovered_id == "preset_next", PillIcon::Next});
+  draw_pill(g, fonts, {Layout::presetSaveRect(), "preset_save", "", st.preset_dirty && st.preset_is_user, palette::green,
+                       st.hovered_id == "preset_save", PillIcon::Save});
 
-  // High-contrast monochrome rounded pill A / B toggle.
+  // Style C recessed well + dark cap A / B toggle.
   {
     const auto ra = Layout::abARect();
     const auto rb = Layout::abBRect();
     const juce::Rectangle<float> capsule(ra.x, ra.y, rb.right() - ra.x, ra.h);
-    g.setColour(col(palette::card));
+    g.setColour(col(palette::well));
     g.fillRoundedRectangle(capsule, capsule.getHeight() * 0.5f);
 
     const auto active_r = (st.active_ab == 0) ? ra : rb;
     const juce::Rectangle<float> thumb(active_r.x + 2.0f, active_r.y + 2.0f, active_r.w - 4.0f, active_r.h - 4.0f);
-    g.setColour(col(palette::white));
+    g.setColour(col(palette::capActive));
     g.fillRoundedRectangle(thumb, thumb.getHeight() * 0.5f);
 
-    g.setFont(fonts.sans(14.5f, 600));
-    g.setColour(col(st.active_ab == 0 ? 0xFF0A0A0A : (st.hovered_id == "ab_a" ? palette::text : palette::textSub)));
+    g.setFont(fonts.sans(palette::type::value, 600));
+    g.setColour(col(st.active_ab == 0 ? palette::text : (st.hovered_id == "ab_a" ? palette::text : palette::textSub)));
     g.drawText("A", to_juce(ra).toNearestInt(), juce::Justification::centred);
-    g.setColour(col(st.active_ab == 1 ? 0xFF0A0A0A : (st.hovered_id == "ab_b" ? palette::text : palette::textSub)));
+    g.setColour(col(st.active_ab == 1 ? palette::text : (st.hovered_id == "ab_b" ? palette::text : palette::textSub)));
     g.drawText("B", to_juce(rb).toNearestInt(), juce::Justification::centred);
   }
 
-  // Center slim horizontal IN / OUT stereo meters (cleanly separated from signal chain!).
+  // Center slim horizontal IN / OUT stereo meters + Single Master Mute right after meters.
   const float in_pk = std::max(st.in_meter.peak_l_db, st.in_meter.peak_r_db);
-  const float out_pk = std::max(st.out_meter.true_peak_l_db, st.out_meter.true_peak_r_db);
+  const float out_pk = st.output_muted ? -120.0f : std::max(st.out_meter.true_peak_l_db, st.out_meter.true_peak_r_db);
   draw_h_meter(g, fonts, Layout::topInMeterRect(),  "IN",  in_pk,  st.in_meter.clipped);
-  draw_h_meter(g, fonts, Layout::topOutMeterRect(), "OUT", out_pk, st.out_meter.clipped);
+  draw_h_meter(g, fonts, Layout::topOutMeterRect(), "OUT", out_pk, !st.output_muted && st.out_meter.clipped);
+  draw_pill(g, fonts, {Layout::topMuteRect(), "top_mute", "", st.output_muted, palette::namRed,
+                       st.hovered_id == "top_mute", st.output_muted ? PillIcon::SpeakerMuted : PillIcon::SpeakerOn});
 
   // Right icon-only Library & Tuner buttons + compact LUFS & CPU pills.
   draw_pill(g, fonts, {Layout::libraryPillRect(), "top_library", "",
@@ -756,7 +836,7 @@ void Painter::paint_inspector(juce::Graphics& g, const Fonts& fonts, const Edito
 
   const auto hdr = Layout::inspectorHeaderRect();
   g.setColour(col(palette::text));
-  g.setFont(fonts.sans(17.5f, 600));
+  g.setFont(fonts.sans(palette::type::title, 600));
   g.drawText(st.inspector_title,
              juce::Rectangle<float>(hdr.x, hdr.y + 18.0f, 160.0f, 28.0f).toNearestInt(),
              juce::Justification::centredLeft, true);
@@ -768,9 +848,9 @@ void Painter::paint_inspector(juce::Graphics& g, const Fonts& fonts, const Edito
     g.fillRoundedRectangle(to_juce(gb.rect), 12.0f);
     if (gb.tag.isNotEmpty())
     {
-      g.setColour(col(0xFF5E5E5E));
-      g.setFont(fonts.sans(10.0f, 600));
-      g.drawText(gb.tag, juce::Rectangle<float>(gb.rect.x + 12.0f, gb.rect.y + 6.0f, 120.0f, 14.0f).toNearestInt(),
+      g.setColour(col(palette::textDim));
+      g.setFont(fonts.sans(palette::type::caption, 600));
+      g.drawText(gb.tag, juce::Rectangle<float>(gb.rect.x + 12.0f, gb.rect.y + 5.0f, 160.0f, 16.0f).toNearestInt(),
                  juce::Justification::centredLeft);
     }
   }
@@ -779,10 +859,10 @@ void Painter::paint_inspector(juce::Graphics& g, const Fonts& fonts, const Edito
   for (const auto& k : st.inspector_knobs)
     draw_knob(g, fonts, k);
 
-  // Capsule track backgrounds for rounded segmented toggles.
+  // Recessed well tracks for rounded segmented toggles.
   for (const auto& cap : st.inspector_capsules)
   {
-    g.setColour(col(cap.bg));
+    g.setColour(col(palette::well));
     g.fillRoundedRectangle(to_juce(cap.rect), cap.rect.h * 0.5f);
   }
 
@@ -1134,14 +1214,249 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
   {
     const auto r = Layout::templateSheetRect();
     g.setColour(col(palette::overlayBg));
-    g.fillRoundedRectangle(to_juce(r), 12.0f);
+    g.fillRoundedRectangle(to_juce(r), 14.0f);
+    g.setColour(col(0xFF262626));
+    g.drawRoundedRectangle(to_juce(r), 14.0f, 1.0f);
 
-    const char* names[4] = {"Single Amp + Cab", "Dual Stereo Amp", "Dual Blended Cab", "Bass Crossover Split"};
-    for (int i = 0; i < 4; ++i)
+    // Header row: Presets | [User | Templates] | [Save As] [+ Folder] [Import] [X]
+    g.setColour(col(palette::text));
+    g.setFont(fonts.sans(palette::type::title, 600));
+    g.drawText("Presets", juce::Rectangle<float>(r.x + 16.0f, r.y + 12.0f, 70.0f, 26.0f).toNearestInt(),
+               juce::Justification::centredLeft);
+
+    const RectF tab_cap{r.x + 84.0f, r.y + 13.0f, 126.0f, 24.0f};
+    g.setColour(col(palette::well));
+    g.fillRoundedRectangle(to_juce(tab_cap), 12.0f);
+    draw_pill(g, fonts, {{tab_cap.x + 2.0f, tab_cap.y + 2.0f, 52.0f, 20.0f}, "pre_tab_user", "User",
+                         st.preset_tab == 0, palette::white, st.hovered_id == "pre_tab_user", PillIcon::None, PillStyle::MiniSeg});
+    draw_pill(g, fonts, {{tab_cap.x + 54.0f, tab_cap.y + 2.0f, 70.0f, 20.0f}, "pre_tab_tmpl", "Templates",
+                         st.preset_tab == 1, palette::white, st.hovered_id == "pre_tab_tmpl", PillIcon::None, PillStyle::MiniSeg});
+
+    draw_pill(g, fonts, {{r.right() - 210.0f, r.y + 12.0f, 58.0f, 26.0f}, "pre_save_as", "Save As",
+                         true, palette::white, st.hovered_id == "pre_save_as"});
+    draw_pill(g, fonts, {{r.right() - 146.0f, r.y + 12.0f, 60.0f, 26.0f}, "pre_new_folder", "+ Folder",
+                         st.preset_inline_mode == PresetInlineMode::NewFolder, palette::white, st.hovered_id == "pre_new_folder"});
+    draw_pill(g, fonts, {{r.right() - 80.0f, r.y + 12.0f, 46.0f, 26.0f}, "pre_import", "Import",
+                         false, palette::white, st.hovered_id == "pre_import"});
+    draw_pill(g, fonts, {{r.right() - 30.0f, r.y + 12.0f, 20.0f, 26.0f}, "overlay_close", "x",
+                         false, palette::white, st.hovered_id == "overlay_close"});
+
+    float cur_y = r.y + 46.0f;
+
+    // Optional inline Save As or + New Folder sheet
+    if (st.preset_inline_mode == PresetInlineMode::SaveAs)
     {
-      const RectF row{r.x + 8.0f, r.y + 8.0f + static_cast<float>(i) * 38.0f, r.w - 16.0f, 32.0f};
-      draw_pill(g, fonts, {row, "tmpl_" + juce::String(i), names[i],
-                           st.preset_name == names[i], palette::white, st.hovered_id == "tmpl_" + juce::String(i)});
+      const RectF box{r.x + 14.0f, cur_y, r.w - 28.0f, 62.0f};
+      g.setColour(col(palette::card));
+      g.fillRoundedRectangle(to_juce(box), 10.0f);
+      g.setColour(col(0xFF343434));
+      g.drawRoundedRectangle(to_juce(box), 10.0f, 1.0f);
+
+      g.setColour(col(palette::text));
+      g.setFont(fonts.sans(11.5f, 600));
+      g.drawText("Save Preset As", juce::Rectangle<float>(box.x + 10.0f, box.y + 6.0f, 120.0f, 18.0f).toNearestInt(),
+                 juce::Justification::centredLeft);
+
+      draw_pill(g, fonts, {{box.right() - 56.0f, box.y + 5.0f, 48.0f, 20.0f}, "pre_inline_cancel", "Cancel",
+                           false, palette::white, st.hovered_id == "pre_inline_cancel"});
+
+      const RectF inp{box.x + 10.0f, box.y + 28.0f, 198.0f, 26.0f};
+      g.setColour(col(0xFF101010));
+      g.fillRoundedRectangle(to_juce(inp), 6.0f);
+      g.setColour(col(palette::white));
+      g.drawRoundedRectangle(to_juce(inp), 6.0f, 1.2f);
+      g.setColour(col(palette::text));
+      g.setFont(fonts.sans(12.0f, 500));
+      g.drawText(st.preset_input_text + "|",
+                 juce::Rectangle<float>(inp.x + 8.0f, inp.y, inp.w - 14.0f, inp.h).toNearestInt(),
+                 juce::Justification::centredLeft, true);
+
+      const juce::String folder_lbl = (!st.preset_folders.empty() &&
+                                       st.preset_save_folder_idx >= 0 &&
+                                       st.preset_save_folder_idx < static_cast<int>(st.preset_folders.size()))
+                                          ? st.preset_folders[static_cast<std::size_t>(st.preset_save_folder_idx)]
+                                          : "Presets";
+      draw_pill(g, fonts, {{box.x + 214.0f, box.y + 28.0f, 124.0f, 26.0f}, "pre_save_folder_cycle", folder_lbl,
+                           false, palette::white, st.hovered_id == "pre_save_folder_cycle", PillIcon::Folder});
+      draw_pill(g, fonts, {{box.right() - 62.0f, box.y + 28.0f, 54.0f, 26.0f}, "pre_inline_confirm", "Save",
+                           true, palette::white, st.hovered_id == "pre_inline_confirm"});
+      cur_y += 70.0f;
+    }
+    else if (st.preset_inline_mode == PresetInlineMode::NewFolder)
+    {
+      const RectF box{r.x + 14.0f, cur_y, r.w - 28.0f, 40.0f};
+      g.setColour(col(palette::card));
+      g.fillRoundedRectangle(to_juce(box), 10.0f);
+      g.setColour(col(0xFF343434));
+      g.drawRoundedRectangle(to_juce(box), 10.0f, 1.0f);
+
+      const RectF inp{box.x + 8.0f, box.y + 7.0f, box.w - 122.0f, 26.0f};
+      g.setColour(col(0xFF101010));
+      g.fillRoundedRectangle(to_juce(inp), 6.0f);
+      g.setColour(col(palette::white));
+      g.drawRoundedRectangle(to_juce(inp), 6.0f, 1.2f);
+      g.setColour(col(st.preset_input_text.isEmpty() ? palette::textDim : palette::text));
+      g.setFont(fonts.sans(12.0f, 500));
+      g.drawText(st.preset_input_text.isEmpty() ? "Folder name..." : (st.preset_input_text + "|"),
+                 juce::Rectangle<float>(inp.x + 8.0f, inp.y, inp.w - 14.0f, inp.h).toNearestInt(),
+                 juce::Justification::centredLeft, true);
+
+      draw_pill(g, fonts, {{box.right() - 106.0f, box.y + 7.0f, 58.0f, 26.0f}, "pre_inline_confirm", "Create",
+                           true, palette::white, st.hovered_id == "pre_inline_confirm"});
+      draw_pill(g, fonts, {{box.right() - 42.0f, box.y + 7.0f, 34.0f, 26.0f}, "pre_inline_cancel", "x",
+                           false, palette::white, st.hovered_id == "pre_inline_cancel"});
+      cur_y += 48.0f;
+    }
+
+    // Search bar
+    const RectF srch{r.x + 14.0f, cur_y, r.w - 28.0f, 28.0f};
+    g.setColour(col(palette::card));
+    g.fillRoundedRectangle(to_juce(srch), 8.0f);
+    const bool has_q = st.preset_search.isNotEmpty();
+    g.setColour(col(has_q ? palette::text : palette::textDim));
+    g.setFont(fonts.sans(12.0f, 500));
+    g.drawText(has_q ? st.preset_search : "Type to search presets...",
+               juce::Rectangle<float>(srch.x + 10.0f, srch.y, srch.w - 34.0f, srch.h).toNearestInt(),
+               juce::Justification::centredLeft, true);
+    if (has_q)
+      draw_pill(g, fonts, {{srch.right() - 24.0f, srch.y + 2.0f, 22.0f, 24.0f}, "pre_search_clear", "x",
+                           false, palette::white, st.hovered_id == "pre_search_clear"});
+    cur_y += 34.0f;
+
+    // Breadcrumb row (User tab)
+    if (st.preset_tab == 0)
+    {
+      const RectF nav{r.x + 14.0f, cur_y, r.w - 28.0f, 24.0f};
+      const bool in_sub = st.preset_current_folder.isNotEmpty() && !has_q;
+      if (in_sub)
+        draw_pill(g, fonts, {{nav.x, nav.y, 24.0f, 24.0f}, "pre_back", "", false, palette::white,
+                             st.hovered_id == "pre_back", PillIcon::Prev});
+
+      const juce::String crumb = has_q ? "Search results"
+                                       : (in_sub ? ("Presets  >  " + st.preset_current_folder) : "Presets");
+      g.setColour(col(palette::text));
+      g.setFont(fonts.sans(11.5f, 600));
+      g.drawText(crumb,
+                 juce::Rectangle<float>(nav.x + (in_sub ? 30.0f : 4.0f), nav.y, nav.w - 110.0f, nav.h).toNearestInt(),
+                 juce::Justification::centredLeft, true);
+
+      const juce::String cnt = juce::String(static_cast<int>(st.preset_rows.size())) +
+                               (in_sub || has_q ? " presets" : " folders");
+      g.setColour(col(palette::textDim));
+      g.setFont(fonts.sans(11.0f, 500));
+      g.drawText(cnt, juce::Rectangle<float>(nav.right() - 80.0f, nav.y, 76.0f, nav.h).toNearestInt(),
+                 juce::Justification::centredRight, true);
+      cur_y += 28.0f;
+    }
+
+    // Scrollable folder / preset list
+    const float bottom_pad = st.preset_toast_ticks > 0 ? 30.0f : 12.0f;
+    const float row_h = 34.0f;
+    const int max_rows = std::max(1, static_cast<int>((r.bottom() - cur_y - bottom_pad) / row_h));
+
+    if (st.preset_rows.empty())
+    {
+      g.setColour(col(palette::textDim));
+      g.setFont(fonts.sans(12.5f, 500));
+      const juce::String msg = has_q ? "No matching presets" : "Empty folder - click Save As to save a preset here";
+      g.drawText(msg, juce::Rectangle<float>(r.x + 20.0f, cur_y + 28.0f, r.w - 40.0f, 36.0f).toNearestInt(),
+                 juce::Justification::centred);
+    }
+    else
+    {
+      for (int i = 0; i < max_rows; ++i)
+      {
+        const int idx = st.preset_scroll + i;
+        if (idx >= static_cast<int>(st.preset_rows.size()))
+          break;
+        const auto& e = st.preset_rows[static_cast<std::size_t>(idx)];
+        const RectF row{r.x + 14.0f, cur_y + static_cast<float>(i) * row_h, r.w - 28.0f, row_h - 4.0f};
+        const bool hov = (st.hovered_id == "pre_row_" + juce::String(i));
+        const bool hov_dup = (st.hovered_id == "pre_dup_" + juce::String(i));
+        const bool hov_del = (st.hovered_id == "pre_del_" + juce::String(i));
+
+        g.setColour(col((e.is_active || hov || hov_dup || hov_del) ? palette::cardHover : palette::card));
+        g.fillRoundedRectangle(to_juce(row), 8.0f);
+        if (e.is_active)
+        {
+          g.setColour(col(palette::white));
+          g.drawRoundedRectangle(to_juce(row), 8.0f, 1.5f);
+        }
+
+        if (e.is_folder)
+        {
+          draw_glyph(g, PillIcon::Folder, row.x + 17.0f, row.cy(), palette::gold);
+          g.setColour(col(palette::text));
+          g.setFont(fonts.sans(12.5f, 600));
+          g.drawText(e.name, juce::Rectangle<float>(row.x + 34.0f, row.y, row.w - 110.0f, row.h).toNearestInt(),
+                     juce::Justification::centredLeft, true);
+
+          if (e.has_active_child)
+          {
+            g.setColour(col(palette::white));
+            g.fillEllipse(row.right() - 62.0f, row.cy() - 3.0f, 6.0f, 6.0f);
+          }
+          g.setColour(col(palette::textDim));
+          g.setFont(fonts.sans(11.5f, 500));
+          g.drawText(e.meta, juce::Rectangle<float>(row.right() - 52.0f, row.y, 26.0f, row.h).toNearestInt(),
+                     juce::Justification::centredRight, true);
+          draw_glyph(g, PillIcon::Next, row.right() - 14.0f, row.cy(), palette::textDim);
+        }
+        else
+        {
+          g.setColour(col(palette::text));
+          g.setFont(fonts.sans(12.5f, e.is_active ? 600 : 500));
+          const float right_reserve = e.is_template ? 78.0f : 104.0f;
+          g.drawText(e.name, juce::Rectangle<float>(row.x + 12.0f, row.y, row.w - 12.0f - right_reserve, row.h).toNearestInt(),
+                     juce::Justification::centredLeft, true);
+
+          if (!e.is_template && (hov || hov_dup || hov_del))
+          {
+            const RectF dup_r{row.right() - (e.is_active ? 98.0f : 72.0f), row.y + 4.0f, 34.0f, 22.0f};
+            const RectF del_r{dup_r.right() + 4.0f, row.y + 4.0f, 30.0f, 22.0f};
+            g.setColour(col(hov_dup ? 0xFF333333 : 0xFF242424));
+            g.fillRoundedRectangle(to_juce(dup_r), 5.0f);
+            g.setColour(col(hov_dup ? palette::white : palette::textSub));
+            g.setFont(fonts.sans(10.5f, 600));
+            g.drawText("Copy", to_juce(dup_r).toNearestInt(), juce::Justification::centred);
+
+            g.setColour(col(hov_del ? 0xFF331818 : 0xFF242424));
+            g.fillRoundedRectangle(to_juce(del_r), 5.0f);
+            g.setColour(col(hov_del ? palette::namRed : palette::textSub));
+            g.drawText("Del", to_juce(del_r).toNearestInt(), juce::Justification::centred);
+          }
+          else if (e.meta.isNotEmpty() && !e.is_active)
+          {
+            g.setColour(col(palette::textDim));
+            g.setFont(fonts.sans(11.0f, 500));
+            g.drawText(e.meta, juce::Rectangle<float>(row.right() - 96.0f, row.y, 86.0f, row.h).toNearestInt(),
+                       juce::Justification::centredRight, true);
+          }
+
+          if (e.is_active)
+          {
+            const float cx = row.right() - 18.0f;
+            const float cy = row.cy();
+            g.setColour(col(palette::white));
+            g.fillEllipse(cx - 8.0f, cy - 8.0f, 16.0f, 16.0f);
+            juce::Path tick;
+            tick.startNewSubPath(cx - 3.8f, cy + 0.2f);
+            tick.lineTo(cx - 1.0f, cy + 3.0f);
+            tick.lineTo(cx + 4.0f, cy - 2.6f);
+            g.setColour(col(0xFF0A0A0A));
+            g.strokePath(tick, juce::PathStrokeType(1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+          }
+        }
+      }
+    }
+
+    if (st.preset_toast_ticks > 0 && st.preset_toast.isNotEmpty())
+    {
+      g.setColour(col(palette::green));
+      g.setFont(fonts.sans(11.5f, 600));
+      g.drawText(st.preset_toast,
+                 juce::Rectangle<float>(r.x + 16.0f, r.bottom() - 24.0f, r.w - 32.0f, 18.0f).toNearestInt(),
+                 juce::Justification::centredLeft, true);
     }
   }
 }

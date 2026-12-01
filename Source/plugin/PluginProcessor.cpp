@@ -54,8 +54,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout NamEvoAudioProcessor::create
     params.push_back(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{id, 1}, name, choices, def));
   };
 
-  // Global input mute, calibration, normalization, and safety limiter.
+  // Global input/output mute, calibration, normalization, and safety limiter.
   add_bool("input_mute", "Input Mute", false);
+  add_bool("output_mute", "Output Mute", false);
   add_bool("input_calib_on", "Input Calibration", true);
   add_float("interface_dbu", "Interface Input dBu", 6.0f, 24.0f, 12.5f);
   add_bool("output_norm_on", "Output Normalization", true);
@@ -152,10 +153,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout NamEvoAudioProcessor::create
       add_choice(slot_param_id(p, s, "gate_preset"), pfx + "Gate Preset", {"Tight", "Natural", "Custom"}, 0);
       add_bool(slot_param_id(p, s, "gate_raw_key"), pfx + "Gate Raw DI Key", true);
       add_float(slot_param_id(p, s, "gate_thresh"), pfx + "Gate Threshold", -90.0f, -10.0f, -55.0f);
-      add_float(slot_param_id(p, s, "gate_hyst"), pfx + "Gate Hysteresis", 0.0f, 18.0f, 6.0f);
+      add_float(slot_param_id(p, s, "gate_hyst"), pfx + "Gate Hysteresis", 0.0f, 18.0f, 3.0f);
       add_float(slot_param_id(p, s, "gate_range"), pfx + "Gate Range", -120.0f, 0.0f, -120.0f);
-      add_float(slot_param_id(p, s, "gate_hold"), pfx + "Gate Hold", 0.0f, 500.0f, 20.0f);
-      add_float(slot_param_id(p, s, "gate_rel"), pfx + "Gate Release", 5.0f, 1000.0f, 50.0f, 0.5f);
+      add_float(slot_param_id(p, s, "gate_hold"), pfx + "Gate Hold", 0.0f, 500.0f, 15.0f);
+      add_float(slot_param_id(p, s, "gate_rel"), pfx + "Gate Release", 5.0f, 1000.0f, 35.0f, 0.5f);
       add_float(slot_param_id(p, s, "gate_mb_red"), pfx + "Gate MB Reduction", -60.0f, 0.0f, -36.0f);
       add_float(slot_param_id(p, s, "gate_mb_t0"), pfx + "Gate Band 1", -85.0f, -15.0f, -60.0f);
       add_float(slot_param_id(p, s, "gate_mb_t1"), pfx + "Gate Band 2", -85.0f, -15.0f, -65.0f);
@@ -177,8 +178,11 @@ NamEvoAudioProcessor::NamEvoAudioProcessor()
   ab_snapshots_[0] = PresetManager::make_template(RigTemplate::SingleAmpCab);
   ab_snapshots_[1] = PresetManager::make_template(RigTemplate::SingleAmpCab);
 
-  // Load persisted local library config on background worker so startup stays instant.
-  worker_.enqueue_task([this] { library_.load_config(); });
+  // Load persisted local library config and ensure default preset folders on background worker.
+  worker_.enqueue_task([this] {
+    library_.load_config();
+    PresetManager::ensure_default_folders();
+  });
   startTimerHz(30);
 }
 
@@ -191,6 +195,7 @@ NamEvoAudioProcessor::~NamEvoAudioProcessor()
 void NamEvoAudioProcessor::cache_param_pointers()
 {
   p_in_mute_ = apvts_.getRawParameterValue("input_mute");
+  p_out_mute_ = apvts_.getRawParameterValue("output_mute");
   p_in_calib_on_ = apvts_.getRawParameterValue("input_calib_on");
   p_iface_dbu_ = apvts_.getRawParameterValue("interface_dbu");
   p_out_norm_on_ = apvts_.getRawParameterValue("output_norm_on");
@@ -481,6 +486,12 @@ void NamEvoAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   float* ch0 = buffer.getWritePointer(0);
   float* ch1 = numChannels > 1 ? buffer.getWritePointer(1) : nullptr;
   engine_.process(ch0, ch1, ch0, ch1, numSamples);
+
+  if (p_out_mute_->load(std::memory_order_relaxed) > 0.5f)
+  {
+    for (int ch = 0; ch < numChannels; ++ch)
+      buffer.clear(ch, 0, numSamples);
+  }
 }
 
 void NamEvoAudioProcessor::load_nam_async(int path, int slot, const juce::String& file_path)
@@ -733,11 +744,19 @@ RigPreset NamEvoAudioProcessor::capture_preset(const juce::String& name) const
   p.name = name;
   p.calibration = engine_.calibration_params();
   p.gate = engine_.noise_gate().params();
+  p.input_mute = p_in_mute_->load(std::memory_order_relaxed) > 0.5f;
+  p.output_mute = p_out_mute_->load(std::memory_order_relaxed) > 0.5f;
   p.safety_limiter_enabled = engine_.safety_limiter().enabled();
+  p.limiter_ceiling_db = p_limiter_ceil_->load(std::memory_order_relaxed);
+  p.stereo_input = engine_.graph().stereo_input();
   p.split = engine_.graph().split_params();
+  for (int i = 0; i < core::SignalGraph::kMaxSplits; ++i)
+    p.mono_splits[static_cast<std::size_t>(i)] = engine_.graph().split_segment(i);
+  for (int i = 0; i < 2; ++i)
+    p.stereo_splits[static_cast<std::size_t>(i)] = engine_.graph().stereo_lane_split(i);
   p.merge = engine_.graph().merge_params();
 
-  for (int path = 0; path < 2; ++path)
+  for (int path = 0; path < core::SignalGraph::kMaxRows; ++path)
   {
     for (int i = 0; i < core::SignalGraph::kMaxBlocksPerPath; ++i)
     {
@@ -748,6 +767,8 @@ RigPreset NamEvoAudioProcessor::capture_preset(const juce::String& name) const
       dst.asset_path = slot_asset_path(path, i);
       dst.nam = s.nam.params();
       dst.ir = s.ir.params();
+      dst.gate = s.gate.params();
+      dst.gate_raw_di_key = s.gate_raw_di_key;
     }
   }
   return p;
@@ -755,6 +776,8 @@ RigPreset NamEvoAudioProcessor::capture_preset(const juce::String& name) const
 
 void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
 {
+  set_param_value(apvts_, "input_mute", preset.input_mute ? 1.0f : 0.0f);
+  set_param_value(apvts_, "output_mute", preset.output_mute ? 1.0f : 0.0f);
   set_param_value(apvts_, "input_calib_on", preset.calibration.input_calib_enabled ? 1.0f : 0.0f);
   set_param_value(apvts_, "interface_dbu", static_cast<float>(preset.calibration.interface_input_dbu));
   set_param_value(apvts_, "output_norm_on", preset.calibration.output_norm_enabled ? 1.0f : 0.0f);
@@ -762,6 +785,7 @@ void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
   set_param_value(apvts_, "in_trim_db", preset.calibration.manual_input_trim_db);
   set_param_value(apvts_, "out_trim_db", preset.calibration.manual_output_trim_db);
   set_param_value(apvts_, "safety_limiter", preset.safety_limiter_enabled ? 1.0f : 0.0f);
+  set_param_value(apvts_, "limiter_ceiling_db", preset.limiter_ceiling_db);
 
   set_param_value(apvts_, "gate_on", preset.gate.enabled ? 1.0f : 0.0f);
   set_param_value(apvts_, "gate_multiband", preset.gate.advanced_multiband ? 1.0f : 0.0f);
@@ -775,13 +799,34 @@ void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
   for (int b = 0; b < 4; ++b)
     set_param_value(apvts_, "gate_mb_t" + juce::String(b), preset.gate.band_threshold_db[static_cast<std::size_t>(b)]);
 
-  set_param_value(apvts_, "stereo_input", (preset.split.mode == core::SplitMode::StereoLR) ? 1.0f : 0.0f);
-  set_param_value(apvts_, "split_mode", static_cast<float>(static_cast<int>(preset.split.mode)));
-  set_param_value(apvts_, "split_xover_hz", preset.split.crossover_hz);
-  set_param_value(apvts_, "split_col", static_cast<float>(preset.split.split_col));
-  set_param_value(apvts_, "merge_col", static_cast<float>(preset.split.merge_col));
-  set_param_value(apvts_, "split1_en", 0.0f);
-  set_param_value(apvts_, "split2_en", 0.0f);
+  const bool is_stereo = preset.stereo_input || (preset.split.mode == core::SplitMode::StereoLR);
+  set_param_value(apvts_, "stereo_input", is_stereo ? 1.0f : 0.0f);
+  const auto& s0 = preset.mono_splits[0];
+  const auto primary_mode = s0.enabled ? s0.mode : preset.split.mode;
+  set_param_value(apvts_, "split_mode", static_cast<float>(static_cast<int>(primary_mode)));
+  set_param_value(apvts_, "split_xover_hz", s0.enabled ? s0.crossover_hz : preset.split.crossover_hz);
+  set_param_value(apvts_, "split_col", static_cast<float>(s0.enabled ? s0.split_col : preset.split.split_col));
+  set_param_value(apvts_, "merge_col", static_cast<float>(s0.enabled ? s0.merge_col : preset.split.merge_col));
+
+  for (int i = 0; i < 2; ++i)
+  {
+    const auto& seg = preset.mono_splits[static_cast<std::size_t>(i + 1)];
+    const juce::String spfx = "split" + juce::String(i + 1) + "_";
+    set_param_value(apvts_, spfx + "en", seg.enabled ? 1.0f : 0.0f);
+    set_param_value(apvts_, spfx + "mode", static_cast<float>(static_cast<int>(seg.mode)));
+    set_param_value(apvts_, spfx + "sc", static_cast<float>(seg.split_col));
+    set_param_value(apvts_, spfx + "mc", static_cast<float>(seg.merge_col));
+  }
+  for (int i = 0; i < 2; ++i)
+  {
+    const auto& seg = preset.stereo_splits[static_cast<std::size_t>(i)];
+    const juce::String spfx = "st_split" + juce::String(i) + "_";
+    set_param_value(apvts_, spfx + "en", seg.enabled ? 1.0f : 0.0f);
+    set_param_value(apvts_, spfx + "mode", static_cast<float>(static_cast<int>(seg.mode)));
+    set_param_value(apvts_, spfx + "sc", static_cast<float>(seg.split_col));
+    set_param_value(apvts_, spfx + "mc", static_cast<float>(seg.merge_col));
+  }
+
   set_param_value(apvts_, "merge_lvl_a", preset.merge.level_a_db);
   set_param_value(apvts_, "merge_lvl_b", preset.merge.level_b_db);
   set_param_value(apvts_, "merge_pan_a", preset.merge.pan_a);
@@ -795,7 +840,7 @@ void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
   set_param_value(apvts_, "merge_delay_b_ms", preset.merge.align_delay_b_ms);
   set_param_value(apvts_, "merge_blend", preset.merge.blend);
 
-  for (int path = 0; path < 2; ++path)
+  for (int path = 0; path < core::SignalGraph::kMaxRows; ++path)
   {
     for (int s = 0; s < core::SignalGraph::kMaxBlocksPerPath; ++s)
     {
@@ -823,11 +868,25 @@ void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
       set_param_value(apvts_, slot_param_id(path, s, "ir_del"), st.ir.delay_ms);
       set_param_value(apvts_, slot_param_id(path, s, "ir_mix"), st.ir.mix);
 
+      set_param_value(apvts_, slot_param_id(path, s, "gate_byp"), st.gate.enabled ? 0.0f : 1.0f);
+      set_param_value(apvts_, slot_param_id(path, s, "gate_mb"), st.gate.advanced_multiband ? 1.0f : 0.0f);
+      set_param_value(apvts_, slot_param_id(path, s, "gate_preset"), static_cast<float>(static_cast<int>(st.gate.preset)));
+      set_param_value(apvts_, slot_param_id(path, s, "gate_thresh"), st.gate.threshold_db);
+      set_param_value(apvts_, slot_param_id(path, s, "gate_hyst"), st.gate.hysteresis_db);
+      set_param_value(apvts_, slot_param_id(path, s, "gate_range"), st.gate.range_db);
+      set_param_value(apvts_, slot_param_id(path, s, "gate_hold"), st.gate.hold_ms);
+      set_param_value(apvts_, slot_param_id(path, s, "gate_rel"), st.gate.release_ms);
+      set_param_value(apvts_, slot_param_id(path, s, "gate_mb_red"), st.gate.band_reduction_db);
+      set_param_value(apvts_, slot_param_id(path, s, "gate_raw_key"), st.gate_raw_di_key ? 1.0f : 0.0f);
+      for (int b = 0; b < 4; ++b)
+        set_param_value(apvts_, slot_param_id(path, s, ("gate_mb_t" + std::to_string(b)).c_str()),
+                        st.gate.band_threshold_db[static_cast<std::size_t>(b)]);
+
       if (st.asset_path.isNotEmpty())
       {
         if (st.kind == core::BlockKind::Nam)
           load_nam_async(path, s, st.asset_path);
-        else
+        else if (st.kind == core::BlockKind::Ir)
           load_ir_async(path, s, st.asset_path);
       }
     }
@@ -838,7 +897,38 @@ void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
 
 void NamEvoAudioProcessor::apply_template(RigTemplate tmpl)
 {
-  apply_preset(PresetManager::make_template(tmpl));
+  const auto p = PresetManager::make_template(tmpl);
+  apply_preset(p);
+  active_preset_name_ = p.name;
+  active_preset_file_ = juce::File{};
+  active_preset_is_user_ = false;
+  preset_dirty_ = false;
+}
+
+bool NamEvoAudioProcessor::load_user_preset(const juce::File& file)
+{
+  RigPreset loaded{};
+  if (!PresetManager::load_from_file(file, loaded, &library_))
+    return false;
+  apply_preset(loaded);
+  active_preset_name_ = loaded.name.isNotEmpty() ? loaded.name : file.getFileNameWithoutExtension();
+  active_preset_file_ = file;
+  active_preset_is_user_ = true;
+  preset_dirty_ = false;
+  return true;
+}
+
+bool NamEvoAudioProcessor::save_user_preset(const juce::File& file, const juce::String& name)
+{
+  const auto clean_name = name.trim().isNotEmpty() ? name.trim() : file.getFileNameWithoutExtension();
+  auto preset = capture_preset(clean_name);
+  if (!PresetManager::save_to_file(preset, file, &library_))
+    return false;
+  active_preset_name_ = clean_name;
+  active_preset_file_ = file;
+  active_preset_is_user_ = true;
+  preset_dirty_ = false;
+  return true;
 }
 
 void NamEvoAudioProcessor::set_active_ab(int ab_index)
