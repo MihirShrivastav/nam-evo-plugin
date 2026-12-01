@@ -76,21 +76,23 @@ struct Layout
 
   // Top floating bar controls (inside topCardRect: y = 12..64).
   static constexpr RectF brandRect() noexcept      { return {32.0f, 22.0f, 106.0f, 32.0f}; }
-  static constexpr RectF presetPrevRect() noexcept { return {150.0f, 24.0f, 26.0f, 28.0f}; }
-  static constexpr RectF presetNameRect() noexcept { return {178.0f, 24.0f, 166.0f, 28.0f}; }
-  static constexpr RectF presetNextRect() noexcept { return {346.0f, 24.0f, 26.0f, 28.0f}; }
-  static constexpr RectF abARect() noexcept        { return {390.0f, 24.0f, 32.0f, 28.0f}; }
-  static constexpr RectF abBRect() noexcept        { return {422.0f, 24.0f, 32.0f, 28.0f}; }
+  static constexpr RectF presetPrevRect() noexcept { return {146.0f, 24.0f, 24.0f, 28.0f}; }
+  static constexpr RectF presetNameRect() noexcept { return {172.0f, 24.0f, 146.0f, 28.0f}; }
+  static constexpr RectF presetNextRect() noexcept { return {320.0f, 24.0f, 24.0f, 28.0f}; }
+  static constexpr RectF presetSaveRect() noexcept { return {348.0f, 24.0f, 34.0f, 28.0f}; }
+  static constexpr RectF abARect() noexcept        { return {394.0f, 24.0f, 32.0f, 28.0f}; }
+  static constexpr RectF abBRect() noexcept        { return {426.0f, 24.0f, 32.0f, 28.0f}; }
 
-  // Center horizontal IN / OUT meter strip in top bar (clickable to inspect Input or Output!).
-  static constexpr RectF topInMeterRect() noexcept  { return {486.0f, 22.0f, 250.0f, 14.0f}; }
-  static constexpr RectF topOutMeterRect() noexcept { return {486.0f, 40.0f, 250.0f, 14.0f}; }
+  // Center horizontal IN / OUT meter strip in top bar + Single Master Mute right after meters.
+  static constexpr RectF topInMeterRect() noexcept  { return {482.0f, 22.0f, 240.0f, 14.0f}; }
+  static constexpr RectF topOutMeterRect() noexcept { return {482.0f, 40.0f, 240.0f, 14.0f}; }
+  static constexpr RectF topMuteRect() noexcept     { return {734.0f, 22.0f, 34.0f, 32.0f}; }
 
   // Right icon-only action buttons + compact telemetry readout in top bar.
-  static constexpr RectF libraryPillRect() noexcept { return {776.0f, 22.0f, 36.0f, 32.0f}; }
-  static constexpr RectF tunerPillRect() noexcept   { return {820.0f, 22.0f, 36.0f, 32.0f}; }
-  static constexpr RectF lufsPillRect() noexcept    { return {868.0f, 22.0f, 108.0f, 32.0f}; }
-  static constexpr RectF cpuPillRect() noexcept     { return {984.0f, 22.0f, 104.0f, 32.0f}; }
+  static constexpr RectF libraryPillRect() noexcept { return {814.0f, 22.0f, 36.0f, 32.0f}; }
+  static constexpr RectF tunerPillRect() noexcept   { return {858.0f, 22.0f, 36.0f, 32.0f}; }
+  static constexpr RectF lufsPillRect() noexcept    { return {904.0f, 22.0f, 96.0f, 32.0f}; }
+  static constexpr RectF cpuPillRect() noexcept     { return {1008.0f, 22.0f, 80.0f, 32.0f}; }
 
   // Compact IN / OUT chain pills (centered on Row A wire, plus Row B pills in true Stereo mode).
   static constexpr RectF inputNodeRect() noexcept   { return {40.0f, kRowAY + 20.0f, 64.0f, 32.0f}; }
@@ -208,6 +210,6 @@ struct Layout
   static constexpr RectF librarySheetRect() noexcept  { return {14.0f, 76.0f, 430.0f, 552.0f}; }
   static constexpr RectF tunerSheetRect() noexcept    { return {760.0f, 76.0f, 346.0f, 174.0f}; }
   static constexpr RectF cpuSheetRect() noexcept      { return {760.0f, 76.0f, 346.0f, 224.0f}; }
-  static constexpr RectF templateSheetRect() noexcept { return {150.0f, 70.0f, 224.0f, 166.0f}; }
+  static constexpr RectF templateSheetRect() noexcept { return {146.0f, 76.0f, 438.0f, 476.0f}; }
 };
 } // namespace namevo::ui

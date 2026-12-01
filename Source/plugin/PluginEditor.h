@@ -47,6 +47,12 @@ private:
   void timerCallback() override;
   juce::Point<float> to_design(juce::Point<float> px) const noexcept;
   void rebuild_inspector_controls();
+  void rebuild_preset_browser();
+  void show_preset_toast(const juce::String& msg);
+  void open_preset_save_as();
+  void confirm_preset_inline();
+  void step_preset(int delta);
+  void open_preset_import_picker();
   void handle_pill_click(const juce::String& id);
   void open_folder_picker();
   void open_single_file_picker();

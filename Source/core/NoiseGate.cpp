@@ -105,19 +105,17 @@ void NoiseGate::update_timings() noexcept
 {
   double att_ms = 0.3;
   double hold_ms = 15.0;
-  double rel_ms = 35.0;
+  double rel_ms = std::clamp(static_cast<double>(params_.release_ms), 5.0, 1000.0);
 
   if (params_.preset == GatePreset::Natural)
   {
     att_ms = 1.0;
     hold_ms = 60.0;
-    rel_ms = 140.0;
   }
   else if (params_.preset == GatePreset::Custom)
   {
     att_ms = 0.5;
     hold_ms = std::clamp(static_cast<double>(params_.hold_ms), 0.0, 500.0);
-    rel_ms = std::clamp(static_cast<double>(params_.release_ms), 5.0, 1000.0);
   }
 
   gain_attack_ = static_cast<float>(std::exp(-1.0 / (sample_rate_ * att_ms * 0.001)));
