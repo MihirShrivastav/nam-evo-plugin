@@ -704,6 +704,20 @@ void NamEvoAudioProcessor::apply_alignment_to_apvts(const core::AlignmentResult&
 
 void NamEvoAudioProcessor::timerCallback()
 {
+  // Apply any live oversampling or quality mode changes safely off the audio thread.
+  for (int p = 0; p < core::SignalGraph::kMaxRows; ++p)
+  {
+    for (int s = 0; s < core::SignalGraph::kMaxBlocksPerPath; ++s)
+    {
+      auto& nam = engine_.graph().slot(p, s).nam;
+      if (nam.needs_reprepare())
+      {
+        const juce::ScopedLock sl(getCallbackLock());
+        nam.reprepare_processor();
+      }
+    }
+  }
+
   engine_.service();
 
   const int lat = engine_.latency_samples();

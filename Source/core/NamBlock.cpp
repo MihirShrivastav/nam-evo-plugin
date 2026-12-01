@@ -40,7 +40,11 @@ void NamBlock::prepare(double sample_rate, int max_block_size)
   scratch_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
 
   if (processor_)
-    processor_->prepare(make_config(params_.oversampling, params_.quality));
+  {
+    prepared_os_ = static_cast<namturbo::Oversampling>(desired_os_.load(std::memory_order_relaxed));
+    prepared_quality_ = static_cast<QualityMode>(desired_quality_.load(std::memory_order_relaxed));
+    processor_->prepare(make_config(prepared_os_, prepared_quality_));
+  }
 }
 
 void NamBlock::reset() noexcept
@@ -59,6 +63,10 @@ void NamBlock::set_model(std::shared_ptr<const namturbo::Model> model,
 {
   params_.oversampling = os;
   params_.quality = quality;
+  desired_os_.store(static_cast<int>(os), std::memory_order_relaxed);
+  desired_quality_.store(static_cast<int>(quality), std::memory_order_relaxed);
+  prepared_os_ = os;
+  prepared_quality_ = quality;
   model_ = std::move(model);
   if (!model_)
   {
@@ -98,9 +106,28 @@ void NamBlock::service()
     processor_->service();
 }
 
+bool NamBlock::needs_reprepare() const noexcept
+{
+  if (!processor_)
+    return false;
+  return desired_os_.load(std::memory_order_relaxed) != static_cast<int>(prepared_os_) ||
+         desired_quality_.load(std::memory_order_relaxed) != static_cast<int>(prepared_quality_);
+}
+
+void NamBlock::reprepare_processor()
+{
+  if (!processor_)
+    return;
+  prepared_os_ = static_cast<namturbo::Oversampling>(desired_os_.load(std::memory_order_relaxed));
+  prepared_quality_ = static_cast<QualityMode>(desired_quality_.load(std::memory_order_relaxed));
+  processor_->prepare(make_config(prepared_os_, prepared_quality_));
+}
+
 void NamBlock::set_params(const NamParams& params) noexcept
 {
   params_ = params;
+  desired_os_.store(static_cast<int>(params_.oversampling), std::memory_order_relaxed);
+  desired_quality_.store(static_cast<int>(params_.quality), std::memory_order_relaxed);
   in_gain_.set_target(db_to_gain(params_.input_gain_db));
   out_gain_.set_target(db_to_gain(params_.output_level_db));
   eq_.set_gains(params_.bass_db, params_.mid_db, params_.treble_db);

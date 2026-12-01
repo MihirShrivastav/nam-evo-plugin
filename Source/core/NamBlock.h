@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -59,6 +60,10 @@ public:
   // Periodic maintenance on control/worker thread (frees retired engines, drives adaptive mode).
   void service();
 
+  // Live oversampling / quality reconfiguration (control thread, under audio callback lock).
+  [[nodiscard]] bool needs_reprepare() const noexcept;
+  void reprepare_processor();
+
   // Audio thread (real-time safe: zero allocations, zero locks).
   void set_params(const NamParams& params) noexcept;
   void process(const float* in, float* out, int n) noexcept;
@@ -78,6 +83,10 @@ private:
   int max_block_size_ = 512;
 
   NamParams params_{};
+  std::atomic<int> desired_os_{static_cast<int>(namturbo::Oversampling::Off)};
+  std::atomic<int> desired_quality_{static_cast<int>(QualityMode::Full)};
+  namturbo::Oversampling prepared_os_ = namturbo::Oversampling::Off;
+  QualityMode prepared_quality_ = QualityMode::Full;
   float last_tight_hz_ = -1.0f;
 
   SmoothedValue in_gain_;
