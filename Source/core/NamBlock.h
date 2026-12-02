@@ -1,7 +1,6 @@
 #pragma once
 
 #include <atomic>
-#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -76,6 +75,14 @@ public:
   [[nodiscard]] namturbo::PerfStats stats() const noexcept;
   [[nodiscard]] const namturbo::ModelInfo* model_info() const noexcept;
   [[nodiscard]] const NamParams& params() const noexcept { return params_; }
+  [[nodiscard]] namturbo::Oversampling desired_oversampling() const noexcept
+  {
+    return static_cast<namturbo::Oversampling>(desired_os_.load(std::memory_order_relaxed));
+  }
+  [[nodiscard]] QualityMode desired_quality() const noexcept
+  {
+    return static_cast<QualityMode>(desired_quality_.load(std::memory_order_relaxed));
+  }
 
 private:
   namturbo::ProcessorConfig make_config(namturbo::Oversampling os, QualityMode quality) const noexcept;
@@ -96,6 +103,7 @@ private:
   ThreeBandEq eq_;
 
   std::shared_ptr<const namturbo::Model> model_;
+  std::shared_ptr<const namturbo::Model> pending_swap_model_;
   std::unique_ptr<namturbo::Processor> processor_;
   std::vector<float> scratch_;
 };

@@ -2,6 +2,16 @@
 
 All notable changes to **NAM Evo** are documented in this file.
 
+## [0.2.2] - 2026-12-03
+
+### Fixed
+- **Oversampling & Quality Switching (`1x / 2x / 4x`, `Full / Lite / Auto`):** Fixed a critical bug (via `namturbo v1.2.1` + `NamBlock`) where switching oversampling, quality mode, or DAW buffer/sample rate after swapping NAM models silently reverted the DSP engine to the first model ever loaded in that slot — causing sudden tonal shifts (e.g., muffled/high-cut sound when reverting to an earlier Amp+Cab capture) while the UI still showed the current model.
+- **Calibration & Loudness Sync After Model Swaps:** `namturbo::Processor::model_info()` now tracks the active swapped model, and fallback loudness normalization updates safely under the audio callback lock for whichever slot holds the primary NAM block on Path 0 (not just Slot 1).
+- **Preset & A/B Switching:** Empty slots in a loaded preset, template, or A/B snapshot now properly clear previously loaded NAM models and IRs; per-block `nam_mute` and `ir_mute` states are now restored cleanly.
+- **IR Block Mute:** Muting an IR block now uses a smooth click-free gain ramp (keeping the convolver warm and working at any Dry/Wet `Mix`), and properly mutes even when no IR is loaded.
+- **Dynamic PDC & Stereo Sub-Split Latency:** PDC delay rings in `SignalGraph` stay continuously fed so toggling `1x -> 2x` in Stereo or Parallel Split mode never replays stale audio; `total_latency_samples()` now accounts for Stereo Row 2/3 sub-split latencies.
+- **Host Safety:** Guarded `NamBlock::reprepare_processor()` against transient exceptions and eliminated worker-thread races when reading desired oversampling/quality during async model loads.
+
 ## [0.2.1] - 2026-12-02
 
 ### Added

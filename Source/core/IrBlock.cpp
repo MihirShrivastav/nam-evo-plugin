@@ -12,10 +12,12 @@ void IrBlock::prepare(double sample_rate, int max_block_size)
   max_block_size_ = std::max(1, max_block_size);
 
   level_gain_.prepare(sample_rate_, 10.0);
+  mute_gain_.prepare(sample_rate_, 10.0);
   mix_.prepare(sample_rate_, 10.0);
   delay_samples_.prepare(sample_rate_, 15.0);
 
   level_gain_.reset(db_to_gain(params_.level_db));
+  mute_gain_.reset(params_.mute ? 0.0f : 1.0f);
   mix_.reset(std::clamp(params_.mix, 0.0f, 1.0f));
   delay_samples_.reset(static_cast<float>(std::clamp(params_.delay_ms, 0.0f, 5.0f) * 0.001 * sample_rate_));
 
@@ -47,6 +49,7 @@ void IrBlock::reset() noexcept
   std::fill(delay_buf_.begin(), delay_buf_.end(), 0.0f);
   delay_write_ = 0;
   level_gain_.reset(db_to_gain(params_.level_db));
+  mute_gain_.reset(params_.mute ? 0.0f : 1.0f);
   mix_.reset(std::clamp(params_.mix, 0.0f, 1.0f));
   delay_samples_.reset(static_cast<float>(std::clamp(params_.delay_ms, 0.0f, 5.0f) * 0.001 * sample_rate_));
 }
@@ -64,7 +67,8 @@ void IrBlock::clear_ir() noexcept
 void IrBlock::set_params(const IrParams& params) noexcept
 {
   params_ = params;
-  level_gain_.set_target(params_.mute ? 0.0f : db_to_gain(params_.level_db));
+  level_gain_.set_target(db_to_gain(params_.level_db));
+  mute_gain_.set_target(params_.mute ? 0.0f : 1.0f);
   mix_.set_target(std::clamp(params_.mix, 0.0f, 1.0f));
   const float d_samp = static_cast<float>(std::clamp(params_.delay_ms, 0.0f, 5.0f) * 0.001 * sample_rate_);
   delay_samples_.set_target(d_samp);
@@ -118,17 +122,14 @@ void IrBlock::process(const float* in, float* out, int n) noexcept
   }
   if (params_.bypass || !convolver_.has_ir())
   {
-    if (in != out)
+    if (!params_.bypass && params_.mute)
+      std::fill_n(out, n, 0.0f);
+    else if (in != out)
       std::memcpy(out, in, static_cast<std::size_t>(n) * sizeof(float));
     return;
   }
 
   const int chunk_cap = std::max(1, static_cast<int>(scratch_wet_.size()));
-  if (params_.mute)
-  {
-    std::fill_n(out, n, 0.0f);
-    return;
-  }
   const float polarity = params_.polarity_invert ? -1.0f : 1.0f;
   const bool use_hpf = (params_.hpf_hz > 20.5f);
   const bool use_lpf = (params_.lpf_hz < 19950.0f);
@@ -172,7 +173,8 @@ void IrBlock::process(const float* in, float* out, int n) noexcept
 
       const float g = level_gain_.next() * polarity;
       const float m = mix_.next();
-      dst[i] = src[i] * (1.0f - m) + (w * g) * m;
+      const float mg = mute_gain_.next();
+      dst[i] = (src[i] * (1.0f - m) + (w * g) * m) * mg;
     }
 
     offset += k;

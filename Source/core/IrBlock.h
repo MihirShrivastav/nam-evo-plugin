@@ -60,6 +60,7 @@ private:
   Biquad hpf_;
   Biquad lpf_;
   SmoothedValue level_gain_;
+  SmoothedValue mute_gain_;
   SmoothedValue mix_;
   SmoothedValue delay_samples_;
 
