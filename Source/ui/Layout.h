@@ -43,7 +43,8 @@ enum class OverlayKind
   Library = 1,
   Tuner = 2,
   CpuMonitor = 3,
-  Templates = 4
+  Templates = 4,
+  Tone3000 = 5
 };
 
 // Deterministic design-space geometry (1120 x 640).
@@ -59,20 +60,20 @@ struct Layout
 
   // 3 floating borderless panel cards.
   static constexpr RectF topCardRect() noexcept       { return {14.0f, 12.0f, 1092.0f, 52.0f}; }
-  static constexpr RectF chainCardRect() noexcept     { return {14.0f, 76.0f, 1092.0f, 376.0f}; }
-  static constexpr RectF inspectorCardRect() noexcept { return {14.0f, 464.0f, 1092.0f, 164.0f}; }
+  static constexpr RectF chainCardRect() noexcept     { return {14.0f, 76.0f, 1092.0f, 344.0f}; }
+  static constexpr RectF inspectorCardRect() noexcept { return {14.0f, 432.0f, 1092.0f, 196.0f}; }
 
   static constexpr float kTopBarH = 64.0f;
-  static constexpr float kInspectorY = 464.0f;
-  static constexpr float kInspectorH = 164.0f;
+  static constexpr float kInspectorY = 432.0f;
+  static constexpr float kInspectorH = 196.0f;
 
   static constexpr int kGridCols = 6;
-  static constexpr float kCardW = 72.0f;
-  static constexpr float kCardH = 72.0f;
-  static constexpr float kColGap = 62.0f;
-  static constexpr float kGridStartX = 188.0f;
-  static constexpr float kRowAY = 162.0f;
-  static constexpr float kRowBY = 304.0f;
+  static constexpr float kCardW = 64.0f;
+  static constexpr float kCardH = 64.0f;
+  static constexpr float kColGap = 70.0f;
+  static constexpr float kGridStartX = 192.0f;
+  static constexpr float kRowAY = 148.0f;
+  static constexpr float kRowBY = 280.0f;
 
   // Top floating bar controls (inside topCardRect: y = 12..64).
   static constexpr RectF brandRect() noexcept      { return {32.0f, 22.0f, 106.0f, 32.0f}; }
@@ -84,21 +85,20 @@ struct Layout
   static constexpr RectF abBRect() noexcept        { return {426.0f, 24.0f, 32.0f, 28.0f}; }
 
   // Center horizontal IN / OUT meter strip in top bar + Single Master Mute right after meters.
-  static constexpr RectF topInMeterRect() noexcept  { return {482.0f, 22.0f, 240.0f, 14.0f}; }
-  static constexpr RectF topOutMeterRect() noexcept { return {482.0f, 40.0f, 240.0f, 14.0f}; }
-  static constexpr RectF topMuteRect() noexcept     { return {734.0f, 22.0f, 34.0f, 32.0f}; }
+  static constexpr RectF topInMeterRect() noexcept  { return {482.0f, 22.0f, 316.0f, 14.0f}; }
+  static constexpr RectF topOutMeterRect() noexcept { return {482.0f, 40.0f, 316.0f, 14.0f}; }
+  static constexpr RectF topMuteRect() noexcept     { return {810.0f, 22.0f, 34.0f, 32.0f}; }
 
-  // Right icon-only action buttons + compact telemetry readout in top bar.
-  static constexpr RectF libraryPillRect() noexcept { return {814.0f, 22.0f, 36.0f, 32.0f}; }
-  static constexpr RectF tunerPillRect() noexcept   { return {858.0f, 22.0f, 36.0f, 32.0f}; }
-  static constexpr RectF lufsPillRect() noexcept    { return {904.0f, 22.0f, 96.0f, 32.0f}; }
-  static constexpr RectF cpuPillRect() noexcept     { return {1008.0f, 22.0f, 80.0f, 32.0f}; }
+  // Right utility button (Tuner) + compact telemetry readouts in top bar.
+  static constexpr RectF tunerPillRect() noexcept   { return {854.0f, 22.0f, 34.0f, 32.0f}; }
+  static constexpr RectF lufsPillRect() noexcept    { return {896.0f, 22.0f, 100.0f, 32.0f}; }
+  static constexpr RectF cpuPillRect() noexcept     { return {1004.0f, 22.0f, 84.0f, 32.0f}; }
 
   // Compact IN / OUT chain pills (centered on Row A wire, plus Row B pills in true Stereo mode).
-  static constexpr RectF inputNodeRect() noexcept   { return {40.0f, kRowAY + 20.0f, 64.0f, 32.0f}; }
-  static constexpr RectF outputNodeRect() noexcept  { return {1016.0f, kRowAY + 20.0f, 64.0f, 32.0f}; }
-  static constexpr RectF inputNodeRectB() noexcept  { return {40.0f, kRowBY + 20.0f, 64.0f, 32.0f}; }
-  static constexpr RectF outputNodeRectB() noexcept { return {1016.0f, kRowBY + 20.0f, 64.0f, 32.0f}; }
+  static constexpr RectF inputNodeRect() noexcept   { return {40.0f, kRowAY + 16.0f, 64.0f, 32.0f}; }
+  static constexpr RectF outputNodeRect() noexcept  { return {1016.0f, kRowAY + 16.0f, 64.0f, 32.0f}; }
+  static constexpr RectF inputNodeRectB() noexcept  { return {40.0f, kRowBY + 16.0f, 64.0f, 32.0f}; }
+  static constexpr RectF outputNodeRectB() noexcept { return {1016.0f, kRowBY + 16.0f, 64.0f, 32.0f}; }
 
   // 2-row x 6-column node grid.
   static RectF gridCellRect(int row, int col) noexcept
@@ -111,29 +111,29 @@ struct Layout
   }
 
   // Adaptive Stereo 4-row layout (rows 0=L main, 1=R main, 2=L split, 3=R split).
-  // Uses 72 px circles when unsplit (2 rows) and smoothly scales to 56 px when 3-4 rows are active.
+  // Uses 64 px circles when unsplit (2 rows) and smoothly scales to 52 px when 3-4 rows are active.
   static float stereoRowCenterY(int row, bool splitL, bool splitR) noexcept
   {
     if (!splitL && !splitR)
       return (row == 0 || row == 2) ? (kRowAY + kCardH * 0.5f) : (kRowBY + kCardH * 0.5f);
     if (splitL && !splitR)
     {
-      constexpr float ys[4] = {148.0f, 362.0f, 236.0f, 362.0f};
+      constexpr float ys[4] = {136.0f, 340.0f, 218.0f, 340.0f};
       return ys[std::clamp(row, 0, 3)];
     }
     if (!splitL && splitR)
     {
-      constexpr float ys[4] = {158.0f, 284.0f, 158.0f, 372.0f};
+      constexpr float ys[4] = {148.0f, 266.0f, 148.0f, 348.0f};
       return ys[std::clamp(row, 0, 3)];
     }
-    constexpr float ys[4] = {138.0f, 310.0f, 218.0f, 390.0f};
+    constexpr float ys[4] = {126.0f, 286.0f, 200.0f, 360.0f};
     return ys[std::clamp(row, 0, 3)];
   }
 
   static RectF stereoCellRect(int row, int col, bool splitL, bool splitR) noexcept
   {
     const int c = std::clamp(col, 0, kGridCols - 1);
-    const float d = (splitL || splitR) ? 56.0f : kCardW;
+    const float d = (splitL || splitR) ? 52.0f : kCardW;
     const float cx = kGridStartX + static_cast<float>(c) * (kCardW + kColGap) + kCardW * 0.5f;
     const float cy = stereoRowCenterY(row, splitL, splitR);
     return {cx - d * 0.5f, cy - d * 0.5f, d, d};
@@ -190,10 +190,9 @@ struct Layout
     return best;
   }
 
-  // Bottom floating inspector card layout:
-  // Left info + icon controls zone (x = 32..366), Right borderless knob sub-cards (x = 382..1088).
-  static constexpr RectF inspectorHeaderRect() noexcept { return {32.0f, 478.0f, 340.0f, 136.0f}; }
-  static constexpr RectF inspectorBodyRect() noexcept   { return {382.0f, 478.0f, 706.0f, 136.0f}; }
+  // Bottom floating inspector card layout (196 px tall for generous header & knob breathing room).
+  static constexpr RectF inspectorHeaderRect() noexcept { return {32.0f, 446.0f, 340.0f, 168.0f}; }
+  static constexpr RectF inspectorBodyRect() noexcept   { return {382.0f, 446.0f, 706.0f, 168.0f}; }
 
   // Left-aligned borderless tonal knob sub-cards right next to the control column (zero chasm!).
   static RectF inspectorKnobRect(int index, int total) noexcept
@@ -207,9 +206,10 @@ struct Layout
   }
 
   // Floating overlay sheet bounds.
-  static constexpr RectF librarySheetRect() noexcept  { return {14.0f, 76.0f, 430.0f, 552.0f}; }
+  static constexpr RectF librarySheetRect() noexcept  { return {14.0f, 76.0f, 1092.0f, 552.0f}; }
   static constexpr RectF tunerSheetRect() noexcept    { return {760.0f, 76.0f, 346.0f, 174.0f}; }
   static constexpr RectF cpuSheetRect() noexcept      { return {760.0f, 76.0f, 346.0f, 224.0f}; }
   static constexpr RectF templateSheetRect() noexcept { return {146.0f, 76.0f, 438.0f, 476.0f}; }
+  static constexpr RectF t3kSheetRect() noexcept      { return {14.0f, 76.0f, 1092.0f, 552.0f}; }
 };
 } // namespace namevo::ui

@@ -129,7 +129,7 @@ void NamBlock::set_params(const NamParams& params) noexcept
   desired_os_.store(static_cast<int>(params_.oversampling), std::memory_order_relaxed);
   desired_quality_.store(static_cast<int>(params_.quality), std::memory_order_relaxed);
   in_gain_.set_target(db_to_gain(params_.input_gain_db));
-  out_gain_.set_target(db_to_gain(params_.output_level_db));
+  out_gain_.set_target(params_.mute ? 0.0f : db_to_gain(params_.output_level_db));
   eq_.set_gains(params_.bass_db, params_.mid_db, params_.treble_db);
 
   if (params_.tight_hpf_enabled && std::abs(params_.tight_hpf_hz - last_tight_hz_) > 1e-3f)
@@ -152,7 +152,9 @@ void NamBlock::process(const float* in, float* out, int n) noexcept
 
   if (params_.bypass || !processor_)
   {
-    if (in != out)
+    if (!params_.bypass && params_.mute)
+      std::fill_n(out, n, 0.0f);
+    else if (in != out)
       std::memcpy(out, in, static_cast<std::size_t>(n) * sizeof(float));
     return;
   }

@@ -53,6 +53,10 @@ private:
   void confirm_preset_inline();
   void step_preset(int delta);
   void open_preset_import_picker();
+  void open_t3k_browser();
+  void trigger_t3k_search(int page = 1);
+  void open_t3k_tone(const T3kToneCard& card);
+  void load_t3k_model(const T3kModelItem& model);
   void handle_pill_click(const juce::String& id);
   void open_folder_picker();
   void open_single_file_picker();
@@ -78,6 +82,7 @@ private:
   // Active template index for < / > stepping in top bar, and interface calibration preset index.
   int template_idx_ = 0;
   int iface_preset_idx_ = 0;
+  juce::uint32 t3k_caret_reset_ms_ = 0;
 
   std::unique_ptr<juce::FileChooser> folder_chooser_;
 

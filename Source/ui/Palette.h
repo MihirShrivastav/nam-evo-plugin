@@ -23,23 +23,23 @@ inline constexpr uint32_t text       = 0xFFF2F2F2; // high-contrast primary text
 inline constexpr uint32_t textSub    = 0xFF9E9E9E; // secondary labels (crisp & legible)
 inline constexpr uint32_t textDim    = 0xFF6E6E6E; // muted / disabled
 
-// 5-Step Hierarchical Typography Scale (Chakra Petch) — nothing below 11.5 px.
+// 5-Step Hierarchical Typography Scale (Chakra Petch, JUCE withHeight() metrics).
 namespace type
 {
-inline constexpr float display = 19.5f; // Brand wordmark (NAM EVO)
-inline constexpr float title   = 17.0f; // Dock & popover headings
-inline constexpr float value   = 14.5f; // Knob numeric values, active rows
-inline constexpr float control = 13.0f; // Buttons, pill toggles, knob labels
-inline constexpr float caption = 11.5f; // Group headers, meter tags, metadata
+inline constexpr float display = 22.0f; // Brand wordmark (NAM EVO)
+inline constexpr float title   = 19.0f; // Dock & popover headings
+inline constexpr float value   = 16.0f; // Knob numeric values, active rows
+inline constexpr float control = 14.5f; // Buttons, pill toggles, knob labels, list rows
+inline constexpr float caption = 13.5f; // Group headers, meter tags, chain captions, metadata
 } // namespace type
 
-// Pure, flat hardware primary accents (zero glow).
-inline constexpr uint32_t namRed     = 0xFFE53935; // NAM amp blocks (signal red)
-inline constexpr uint32_t irBlue     = 0xFF3B82F6; // IR cabinet blocks (clean cobalt blue)
-inline constexpr uint32_t gold       = 0xFFF5B800; // warning / limiter GR
-inline constexpr uint32_t green      = 0xFF22C55E; // Phase OK / Gate / Meters
-inline constexpr uint32_t white      = 0xFFF2F2F2; // High-contrast active A/B & neutral pills
-inline constexpr uint32_t trackBg    = 0xFF282828; // Empty knob arc / meter track
+// Pure, vibrant studio hardware accents (zero muddy dullness, zero glow).
+inline constexpr uint32_t namRed     = 0xFFFF3B47; // NAM amp blocks (vivid signal crimson)
+inline constexpr uint32_t irBlue     = 0xFF3898FF; // IR cabinet blocks (crisp cobalt blue)
+inline constexpr uint32_t gold       = 0xFFFFC42E; // warning / limiter GR (bright studio amber)
+inline constexpr uint32_t green      = 0xFF2EE87A; // Phase OK / Gate / Meters (vibrant emerald)
+inline constexpr uint32_t white      = 0xFFF2F2F2; // High-contrast neutral ink
+inline constexpr uint32_t trackBg    = 0xFF2A2A2A; // Empty knob arc / meter track
 
 // Semantic aliases.
 inline constexpr uint32_t namAmber   = namRed;

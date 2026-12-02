@@ -64,7 +64,7 @@ void IrBlock::clear_ir() noexcept
 void IrBlock::set_params(const IrParams& params) noexcept
 {
   params_ = params;
-  level_gain_.set_target(db_to_gain(params_.level_db));
+  level_gain_.set_target(params_.mute ? 0.0f : db_to_gain(params_.level_db));
   mix_.set_target(std::clamp(params_.mix, 0.0f, 1.0f));
   const float d_samp = static_cast<float>(std::clamp(params_.delay_ms, 0.0f, 5.0f) * 0.001 * sample_rate_);
   delay_samples_.set_target(d_samp);
@@ -124,6 +124,11 @@ void IrBlock::process(const float* in, float* out, int n) noexcept
   }
 
   const int chunk_cap = std::max(1, static_cast<int>(scratch_wet_.size()));
+  if (params_.mute)
+  {
+    std::fill_n(out, n, 0.0f);
+    return;
+  }
   const float polarity = params_.polarity_invert ? -1.0f : 1.0f;
   const bool use_hpf = (params_.hpf_hz > 20.5f);
   const bool use_lpf = (params_.lpf_hz < 19950.0f);

@@ -152,6 +152,7 @@ if(NAMEVO_BUILD_PLUGIN)
       Source/ui/fonts/ChakraPetch-Regular.ttf
       Source/ui/fonts/ChakraPetch-Medium.ttf
       Source/ui/fonts/ChakraPetch-SemiBold.ttf
+      Source/ui/icons/t3k_logo.png
   )
 
   juce_add_plugin(NAMEvo
@@ -176,6 +177,8 @@ if(NAMEVO_BUILD_PLUGIN)
     Source/ui/Painter.cpp
     Source/plugin/AssetLibrary.h
     Source/plugin/AssetLibrary.cpp
+    Source/plugin/T3kClient.h
+    Source/plugin/T3kClient.cpp
     Source/plugin/PresetManager.h
     Source/plugin/PresetManager.cpp
     Source/plugin/WorkerThread.h
