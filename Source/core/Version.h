@@ -8,11 +8,11 @@ struct Version
 {
   int major = 0;
   int minor = 2;
-  int patch = 1;
+  int patch = 2;
 };
 
-inline constexpr Version kVersion = {0, 2, 1};
-inline constexpr const char* kVersionString = "0.2.1";
+inline constexpr Version kVersion = {0, 2, 2};
+inline constexpr const char* kVersionString = "0.2.2";
 
 inline const char* runtime_version_string() noexcept
 {

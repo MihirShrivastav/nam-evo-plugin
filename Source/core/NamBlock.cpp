@@ -83,6 +83,7 @@ void NamBlock::clear_model() noexcept
 {
   processor_.reset();
   model_.reset();
+  pending_swap_model_.reset();
 }
 
 namturbo::SwapTicket NamBlock::prepare_model_swap(std::shared_ptr<const namturbo::Model> model,
@@ -90,6 +91,7 @@ namturbo::SwapTicket NamBlock::prepare_model_swap(std::shared_ptr<const namturbo
 {
   if (!processor_ || !model)
     return {};
+  pending_swap_model_ = model;
   return processor_->prepare_swap(std::move(model), variant);
 }
 
@@ -97,7 +99,12 @@ bool NamBlock::commit_model_swap(namturbo::SwapTicket&& ticket)
 {
   if (!processor_ || !ticket)
     return false;
-  return processor_->commit_swap(std::move(ticket));
+  const bool ok = processor_->commit_swap(std::move(ticket));
+  if (ok && pending_swap_model_)
+    model_ = std::move(pending_swap_model_);
+  else
+    pending_swap_model_.reset();
+  return ok;
 }
 
 void NamBlock::service()
@@ -118,9 +125,20 @@ void NamBlock::reprepare_processor()
 {
   if (!processor_)
     return;
-  prepared_os_ = static_cast<namturbo::Oversampling>(desired_os_.load(std::memory_order_relaxed));
-  prepared_quality_ = static_cast<QualityMode>(desired_quality_.load(std::memory_order_relaxed));
-  processor_->prepare(make_config(prepared_os_, prepared_quality_));
+  const auto next_os = static_cast<namturbo::Oversampling>(desired_os_.load(std::memory_order_relaxed));
+  const auto next_qual = static_cast<QualityMode>(desired_quality_.load(std::memory_order_relaxed));
+  try
+  {
+    processor_->prepare(make_config(next_os, next_qual));
+    prepared_os_ = next_os;
+    prepared_quality_ = next_qual;
+  }
+  catch (...)
+  {
+    // Keep previous prepared configuration if reprepare fails (never crash the host).
+    desired_os_.store(static_cast<int>(prepared_os_), std::memory_order_relaxed);
+    desired_quality_.store(static_cast<int>(prepared_quality_), std::memory_order_relaxed);
+  }
 }
 
 void NamBlock::set_params(const NamParams& params) noexcept

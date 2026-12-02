@@ -204,7 +204,18 @@ int SignalGraph::path_latency_samples(int path) const noexcept
 int SignalGraph::total_latency_samples() const noexcept
 {
   if (stereo_input_)
-    return std::max(range_latency(0, 0, kMaxCols), range_latency(1, 0, kMaxCols));
+  {
+    auto stereo_lane_lat = [&](int lane, int main_row, int sub_row) -> int
+    {
+      const auto& seg = stereo_splits_[static_cast<std::size_t>(lane)];
+      if (!seg.enabled || seg.merge_col <= seg.split_col)
+        return range_latency(main_row, 0, kMaxCols);
+      const int la = range_latency(main_row, seg.split_col, seg.merge_col);
+      const int lb = range_latency(sub_row,  seg.split_col, seg.merge_col);
+      return range_latency(main_row, 0, seg.split_col) + std::max(la, lb) + range_latency(main_row, seg.merge_col, kMaxCols);
+    };
+    return std::max(stereo_lane_lat(0, 0, 2), stereo_lane_lat(1, 1, 3));
+  }
 
   int sum = 0;
   int col = 0;
@@ -366,10 +377,8 @@ void SignalGraph::process(const float* in_l, const float* in_r,
         const int lb = range_latency(sub_row,  seg.split_col, seg.merge_col);
         const int pa = std::max(0, lb - la);
         const int pb = std::max(0, la - lb);
-        if (pa > 0)
-          for (int i = 0; i < k; ++i) buf[i] = st_pdc_a_[static_cast<std::size_t>(lane)].process_integer(buf[i], pa);
-        if (pb > 0)
-          for (int i = 0; i < k; ++i) sub[i] = st_pdc_b_[static_cast<std::size_t>(lane)].process_integer(sub[i], pb);
+        for (int i = 0; i < k; ++i) buf[i] = st_pdc_a_[static_cast<std::size_t>(lane)].process_integer(buf[i], pa);
+        for (int i = 0; i < k; ++i) sub[i] = st_pdc_b_[static_cast<std::size_t>(lane)].process_integer(sub[i], pb);
 
         for (int i = 0; i < k; ++i)
           buf[i] = 0.5f * (buf[i] + sub[i]);
@@ -387,10 +396,8 @@ void SignalGraph::process(const float* in_l, const float* in_r,
       const int lat_b = run_stereo_lane(1, 1, 3, b, di_r);
       const int pdc_a = std::max(0, lat_b - lat_a);
       const int pdc_b = std::max(0, lat_a - lat_b);
-      if (pdc_a > 0)
-        for (int i = 0; i < k; ++i) a[i] = pdc_a_.process_integer(a[i], pdc_a);
-      if (pdc_b > 0)
-        for (int i = 0; i < k; ++i) b[i] = pdc_b_.process_integer(b[i], pdc_b);
+      for (int i = 0; i < k; ++i) a[i] = pdc_a_.process_integer(a[i], pdc_a);
+      for (int i = 0; i < k; ++i) b[i] = pdc_b_.process_integer(b[i], pdc_b);
 
       phase_capture_.push(a, b, k);
       corr_meter_.process(a, b, k);
@@ -471,17 +478,15 @@ void SignalGraph::process(const float* in_l, const float* in_r,
       process_range(0, seg.split_col, seg.merge_col, a, k, di_l);
       process_range(1, seg.split_col, seg.merge_col, b, k, di_l);
 
-      // Automatic PDC for this segment.
+      // Automatic PDC for this segment (always feed rings so latency changes never replay stale samples).
       const int par_lat_a = range_latency(0, seg.split_col, seg.merge_col);
       const int par_lat_b = range_latency(1, seg.split_col, seg.merge_col);
       const int pdc_a = std::max(0, par_lat_b - par_lat_a);
       const int pdc_b = std::max(0, par_lat_a - par_lat_b);
-      if (pdc_a > 0)
       {
         auto& dl = seg_pdc_a_[static_cast<std::size_t>(seg_idx)];
         for (int i = 0; i < k; ++i) a[i] = dl.process_integer(a[i], pdc_a);
       }
-      if (pdc_b > 0)
       {
         auto& dl = seg_pdc_b_[static_cast<std::size_t>(seg_idx)];
         for (int i = 0; i < k; ++i) b[i] = dl.process_integer(b[i], pdc_b);

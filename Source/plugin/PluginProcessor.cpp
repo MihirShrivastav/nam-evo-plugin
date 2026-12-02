@@ -557,8 +557,7 @@ void NamEvoAudioProcessor::load_nam_async(int path, int slot, const juce::String
     }
 
     auto& block = engine_.graph().slot(res.path, res.slot).nam;
-    const auto os = block.params().oversampling;
-    const auto qual = block.params().quality;
+    const auto qual = block.desired_quality();
     const auto variant = (qual == core::QualityMode::Lite) ? namturbo::Variant::Lite : namturbo::Variant::Full;
 
     // Try lock-free live swap if a compatible processor is already running;
@@ -581,11 +580,26 @@ void NamEvoAudioProcessor::load_nam_async(int path, int slot, const juce::String
     if (!swapped)
     {
       const juce::ScopedLock sl(getCallbackLock());
-      block.set_model(res.model, os, qual);
+      block.set_model(res.model, block.desired_oversampling(), block.desired_quality());
     }
 
-    if (res.path == 0 && res.slot == 0)
-      engine_.set_fallback_loudness_lufs(res.fallback_loudness_lufs);
+    // Update fallback loudness safely under audio callback lock if this is the primary NAM block on Path 0.
+    if (res.path == 0)
+    {
+      const juce::ScopedLock sl(getCallbackLock());
+      int primary_slot = -1;
+      for (int i = 0; i < core::SignalGraph::kMaxBlocksPerPath; ++i)
+      {
+        const auto& s = engine_.graph().slot(0, i);
+        if (s.enabled && s.kind == core::BlockKind::Nam && s.nam.has_model())
+        {
+          primary_slot = i;
+          break;
+        }
+      }
+      if (primary_slot == res.slot)
+        engine_.set_fallback_loudness_lufs(res.fallback_loudness_lufs);
+    }
   });
 }
 
@@ -991,6 +1005,7 @@ void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
       set_param_value(apvts_, slot_param_id(path, s, "nam_mid"), st.nam.mid_db);
       set_param_value(apvts_, slot_param_id(path, s, "nam_treble"), st.nam.treble_db);
       set_param_value(apvts_, slot_param_id(path, s, "nam_lvl"), st.nam.output_level_db);
+      set_param_value(apvts_, slot_param_id(path, s, "nam_mute"), st.nam.mute ? 1.0f : 0.0f);
       set_param_value(apvts_, slot_param_id(path, s, "nam_os"), static_cast<float>(os_to_index(st.nam.oversampling)));
       set_param_value(apvts_, slot_param_id(path, s, "nam_qual"), static_cast<float>(static_cast<int>(st.nam.quality)));
 
@@ -998,6 +1013,7 @@ void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
       set_param_value(apvts_, slot_param_id(path, s, "ir_hpf"), st.ir.hpf_hz);
       set_param_value(apvts_, slot_param_id(path, s, "ir_lpf"), st.ir.lpf_hz);
       set_param_value(apvts_, slot_param_id(path, s, "ir_lvl"), st.ir.level_db);
+      set_param_value(apvts_, slot_param_id(path, s, "ir_mute"), st.ir.mute ? 1.0f : 0.0f);
       set_param_value(apvts_, slot_param_id(path, s, "ir_pol"), st.ir.polarity_invert ? 1.0f : 0.0f);
       set_param_value(apvts_, slot_param_id(path, s, "ir_del"), st.ir.delay_ms);
       set_param_value(apvts_, slot_param_id(path, s, "ir_mix"), st.ir.mix);
@@ -1016,12 +1032,16 @@ void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
         set_param_value(apvts_, slot_param_id(path, s, ("gate_mb_t" + std::to_string(b)).c_str()),
                         st.gate.band_threshold_db[static_cast<std::size_t>(b)]);
 
-      if (st.asset_path.isNotEmpty())
+      if (st.enabled && st.asset_path.isNotEmpty() && st.kind != core::BlockKind::Gate)
       {
         if (st.kind == core::BlockKind::Nam)
           load_nam_async(path, s, st.asset_path);
         else if (st.kind == core::BlockKind::Ir)
           load_ir_async(path, s, st.asset_path);
+      }
+      else
+      {
+        clear_slot_asset(path, s);
       }
     }
   }
