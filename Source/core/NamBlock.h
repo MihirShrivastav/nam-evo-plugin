@@ -24,6 +24,7 @@ struct NamParams
   float mid_db = 0.0f;             // -12..+12 dB
   float treble_db = 0.0f;          // -12..+12 dB
   float output_level_db = 0.0f;    // -24..+24 dB
+  bool mute = false;
   namturbo::Oversampling oversampling = namturbo::Oversampling::Off;
   QualityMode quality = QualityMode::Full;
 };

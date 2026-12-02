@@ -11,6 +11,7 @@
 #include "core/SpscQueue.h"
 #include "plugin/AssetLibrary.h"
 #include "plugin/PresetManager.h"
+#include "plugin/T3kClient.h"
 #include "plugin/WorkerThread.h"
 
 namespace namevo::plugin
@@ -52,8 +53,12 @@ public:
   AssetLibrary& library() noexcept { return library_; }
   const AssetLibrary& library() const noexcept { return library_; }
 
+  T3kClient& t3k() noexcept { return t3k_; }
+  const T3kClient& t3k() const noexcept { return t3k_; }
+
   void load_nam_async(int path, int slot, const juce::String& file_path);
   void load_ir_async(int path, int slot, const juce::String& file_path);
+  void clear_slot_asset(int path, int slot);
   [[nodiscard]] juce::String slot_asset_path(int path, int slot) const;
 
   // Direct manipulation on the 2x6 grid (swaps/moves params + loaded model/IR;
@@ -112,6 +117,7 @@ private:
     std::atomic<float>* nam_mid = nullptr;
     std::atomic<float>* nam_treble = nullptr;
     std::atomic<float>* nam_level = nullptr;
+    std::atomic<float>* nam_mute = nullptr;
     std::atomic<float>* nam_os = nullptr;
     std::atomic<float>* nam_qual = nullptr;
     // IR
@@ -119,6 +125,7 @@ private:
     std::atomic<float>* ir_hpf = nullptr;
     std::atomic<float>* ir_lpf = nullptr;
     std::atomic<float>* ir_level = nullptr;
+    std::atomic<float>* ir_mute = nullptr;
     std::atomic<float>* ir_pol = nullptr;
     std::atomic<float>* ir_delay = nullptr;
     std::atomic<float>* ir_mix = nullptr;
@@ -145,6 +152,7 @@ private:
   core::RigEngine engine_;
   juce::AudioProcessorValueTreeState apvts_;
   AssetLibrary library_;
+  T3kClient t3k_;
   WorkerThread worker_;
 
   // Cached raw atomic parameter pointers (zero lookup overhead on audio thread).

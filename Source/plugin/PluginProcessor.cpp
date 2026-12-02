@@ -137,6 +137,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout NamEvoAudioProcessor::create
       add_float(slot_param_id(p, s, "nam_mid"), pfx + "NAM Mid", -12.0f, 12.0f, 0.0f);
       add_float(slot_param_id(p, s, "nam_treble"), pfx + "NAM Treble", -12.0f, 12.0f, 0.0f);
       add_float(slot_param_id(p, s, "nam_lvl"), pfx + "NAM Level", -24.0f, 24.0f, 0.0f);
+      add_bool(slot_param_id(p, s, "nam_mute"), pfx + "NAM Mute", false);
       add_choice(slot_param_id(p, s, "nam_os"), pfx + "NAM Oversampling", {"1x", "2x", "4x"}, 0);
       add_choice(slot_param_id(p, s, "nam_qual"), pfx + "NAM Quality", {"Full", "Lite", "Auto"}, 0);
 
@@ -144,6 +145,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout NamEvoAudioProcessor::create
       add_float(slot_param_id(p, s, "ir_hpf"), pfx + "IR Low Cut", 20.0f, 500.0f, 20.0f, 0.4f);
       add_float(slot_param_id(p, s, "ir_lpf"), pfx + "IR High Cut", 2000.0f, 20000.0f, 20000.0f, 0.4f);
       add_float(slot_param_id(p, s, "ir_lvl"), pfx + "IR Level", -24.0f, 24.0f, 0.0f);
+      add_bool(slot_param_id(p, s, "ir_mute"), pfx + "IR Mute", false);
       add_bool(slot_param_id(p, s, "ir_pol"), pfx + "IR Phase Invert", false);
       add_float(slot_param_id(p, s, "ir_del"), pfx + "IR Delay", 0.0f, 5.0f, 0.0f);
       add_float(slot_param_id(p, s, "ir_mix"), pfx + "IR Mix", 0.0f, 1.0f, 1.0f);
@@ -178,9 +180,10 @@ NamEvoAudioProcessor::NamEvoAudioProcessor()
   ab_snapshots_[0] = PresetManager::make_template(RigTemplate::SingleAmpCab);
   ab_snapshots_[1] = PresetManager::make_template(RigTemplate::SingleAmpCab);
 
-  // Load persisted local library config and ensure default preset folders on background worker.
+  // Load persisted local library config, T3K auth state, and ensure default preset folders on background worker.
   worker_.enqueue_task([this] {
     library_.load_config();
+    t3k_.load_persisted_state();
     PresetManager::ensure_default_folders();
   });
   startTimerHz(30);
@@ -269,6 +272,7 @@ void NamEvoAudioProcessor::cache_param_pointers()
       sp.nam_mid = apvts_.getRawParameterValue(slot_param_id(p, s, "nam_mid"));
       sp.nam_treble = apvts_.getRawParameterValue(slot_param_id(p, s, "nam_treble"));
       sp.nam_level = apvts_.getRawParameterValue(slot_param_id(p, s, "nam_lvl"));
+      sp.nam_mute = apvts_.getRawParameterValue(slot_param_id(p, s, "nam_mute"));
       sp.nam_os = apvts_.getRawParameterValue(slot_param_id(p, s, "nam_os"));
       sp.nam_qual = apvts_.getRawParameterValue(slot_param_id(p, s, "nam_qual"));
 
@@ -276,6 +280,7 @@ void NamEvoAudioProcessor::cache_param_pointers()
       sp.ir_hpf = apvts_.getRawParameterValue(slot_param_id(p, s, "ir_hpf"));
       sp.ir_lpf = apvts_.getRawParameterValue(slot_param_id(p, s, "ir_lpf"));
       sp.ir_level = apvts_.getRawParameterValue(slot_param_id(p, s, "ir_lvl"));
+      sp.ir_mute = apvts_.getRawParameterValue(slot_param_id(p, s, "ir_mute"));
       sp.ir_pol = apvts_.getRawParameterValue(slot_param_id(p, s, "ir_pol"));
       sp.ir_delay = apvts_.getRawParameterValue(slot_param_id(p, s, "ir_del"));
       sp.ir_mix = apvts_.getRawParameterValue(slot_param_id(p, s, "ir_mix"));
@@ -424,6 +429,7 @@ void NamEvoAudioProcessor::sync_params_to_engine() noexcept
       np.mid_db = ptrs.nam_mid->load(std::memory_order_relaxed);
       np.treble_db = ptrs.nam_treble->load(std::memory_order_relaxed);
       np.output_level_db = ptrs.nam_level->load(std::memory_order_relaxed);
+      np.mute = ptrs.nam_mute->load(std::memory_order_relaxed) > 0.5f;
       np.oversampling = index_to_os(static_cast<int>(std::lround(ptrs.nam_os->load(std::memory_order_relaxed))));
       np.quality = static_cast<core::QualityMode>(static_cast<int>(std::lround(ptrs.nam_qual->load(std::memory_order_relaxed))));
       slot.nam.set_params(np);
@@ -433,6 +439,7 @@ void NamEvoAudioProcessor::sync_params_to_engine() noexcept
       ip.hpf_hz = ptrs.ir_hpf->load(std::memory_order_relaxed);
       ip.lpf_hz = ptrs.ir_lpf->load(std::memory_order_relaxed);
       ip.level_db = ptrs.ir_level->load(std::memory_order_relaxed);
+      ip.mute = ptrs.ir_mute->load(std::memory_order_relaxed) > 0.5f;
       ip.polarity_invert = ptrs.ir_pol->load(std::memory_order_relaxed) > 0.5f;
       ip.delay_ms = ptrs.ir_delay->load(std::memory_order_relaxed);
       ip.mix = ptrs.ir_mix->load(std::memory_order_relaxed);
@@ -506,10 +513,15 @@ void NamEvoAudioProcessor::load_nam_async(int path, int slot, const juce::String
   if (file_path.isEmpty())
     return;
 
-  worker_.enqueue_load_nam(p, s, file_path.toStdString(), [this](LoadedNamResult res)
+  worker_.enqueue_load_nam(p, s, file_path.toStdString(), [this, file_path](LoadedNamResult res)
   {
     if (!res.model)
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      if (slot_asset_paths_[static_cast<std::size_t>(res.path)][static_cast<std::size_t>(res.slot)] == file_path)
+        slot_asset_paths_[static_cast<std::size_t>(res.path)][static_cast<std::size_t>(res.slot)].clear();
       return;
+    }
 
     auto& block = engine_.graph().slot(res.path, res.slot).nam;
     const auto os = block.params().oversampling;
@@ -557,10 +569,15 @@ void NamEvoAudioProcessor::load_ir_async(int path, int slot, const juce::String&
     return;
 
   const double sr = current_sr_.load(std::memory_order_relaxed);
-  worker_.enqueue_load_ir(p, s, file_path.toStdString(), sr, [this](LoadedIrResult res)
+  worker_.enqueue_load_ir(p, s, file_path.toStdString(), sr, [this, file_path](LoadedIrResult res)
   {
     if (!res.prepared_ir)
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      if (slot_asset_paths_[static_cast<std::size_t>(res.path)][static_cast<std::size_t>(res.slot)] == file_path)
+        slot_asset_paths_[static_cast<std::size_t>(res.path)][static_cast<std::size_t>(res.slot)].clear();
       return;
+    }
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
       slot_ir_waveforms_[static_cast<std::size_t>(res.path)][static_cast<std::size_t>(res.slot)] =
@@ -568,6 +585,20 @@ void NamEvoAudioProcessor::load_ir_async(int path, int slot, const juce::String&
     }
     ir_swap_queue_.push({res.path, res.slot, std::move(res.prepared_ir)});
   });
+}
+
+void NamEvoAudioProcessor::clear_slot_asset(int path, int slot)
+{
+  const int p = std::clamp(path, 0, core::SignalGraph::kMaxRows - 1);
+  const int s = std::clamp(slot, 0, core::SignalGraph::kMaxBlocksPerPath - 1);
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    slot_asset_paths_[static_cast<std::size_t>(p)][static_cast<std::size_t>(s)].clear();
+    slot_ir_waveforms_[static_cast<std::size_t>(p)][static_cast<std::size_t>(s)].clear();
+  }
+  const juce::ScopedLock sl(getCallbackLock());
+  engine_.graph().slot(p, s).nam.clear_model();
+  engine_.graph().slot(p, s).ir.clear_ir();
 }
 
 juce::String NamEvoAudioProcessor::slot_asset_path(int path, int slot) const
@@ -591,8 +622,8 @@ void NamEvoAudioProcessor::move_or_swap_slot(int from_row, int from_col, int to_
   constexpr const char* kSuffixes[] = {
     "en", "kind",
     "nam_byp", "nam_gain", "nam_tight_on", "nam_tight_hz", "nam_eq_pos",
-    "nam_bass", "nam_mid", "nam_treble", "nam_lvl", "nam_os", "nam_qual",
-    "ir_byp", "ir_hpf", "ir_lpf", "ir_lvl", "ir_pol", "ir_del", "ir_mix",
+    "nam_bass", "nam_mid", "nam_treble", "nam_lvl", "nam_mute", "nam_os", "nam_qual",
+    "ir_byp", "ir_hpf", "ir_lpf", "ir_lvl", "ir_mute", "ir_pol", "ir_del", "ir_mix",
     "gate_byp", "gate_mb", "gate_preset", "gate_raw_key",
     "gate_thresh", "gate_hyst", "gate_range", "gate_hold", "gate_rel",
     "gate_mb_red", "gate_mb_t0", "gate_mb_t1", "gate_mb_t2", "gate_mb_t3"
@@ -611,68 +642,80 @@ void NamEvoAudioProcessor::move_or_swap_slot(int from_row, int from_col, int to_
     }
   }
 
-  // Swap stored asset paths and reload/clear engines asynchronously.
+  // Swap stored asset paths & IR waveforms and reload/clear engines cleanly.
   juce::String path_a, path_b;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     std::swap(slot_asset_paths_[static_cast<std::size_t>(fr)][static_cast<std::size_t>(fc)],
               slot_asset_paths_[static_cast<std::size_t>(tr)][static_cast<std::size_t>(tc)]);
+    std::swap(slot_ir_waveforms_[static_cast<std::size_t>(fr)][static_cast<std::size_t>(fc)],
+              slot_ir_waveforms_[static_cast<std::size_t>(tr)][static_cast<std::size_t>(tc)]);
     path_a = slot_asset_paths_[static_cast<std::size_t>(fr)][static_cast<std::size_t>(fc)];
     path_b = slot_asset_paths_[static_cast<std::size_t>(tr)][static_cast<std::size_t>(tc)];
   }
 
   auto reload_slot = [&](int r, int c, const juce::String& fp)
   {
+    const bool en = apvts_.getRawParameterValue(slot_param_id(r, c, "en"))->load() > 0.5f;
     const int k = static_cast<int>(std::lround(apvts_.getRawParameterValue(slot_param_id(r, c, "kind"))->load()));
-    if (fp.isEmpty() || k == 2)
+    if (!en || fp.isEmpty() || k == 2)
     {
-      const juce::ScopedLock sl(getCallbackLock());
-      engine_.graph().slot(r, c).nam.clear_model();
-      engine_.graph().slot(r, c).ir.clear_ir();
+      clear_slot_asset(r, c);
     }
     else if (k == 1)
     {
+      {
+        const juce::ScopedLock sl(getCallbackLock());
+        engine_.graph().slot(r, c).nam.clear_model();
+      }
       load_ir_async(r, c, fp);
     }
     else
     {
+      {
+        const juce::ScopedLock sl(getCallbackLock());
+        engine_.graph().slot(r, c).ir.clear_ir();
+      }
       load_nam_async(r, c, fp);
     }
   };
   reload_slot(fr, fc, path_a);
   reload_slot(tr, tc, path_b);
 
-  // Helix / Quad Cortex auto-split & auto-collapse behavior!
+  // Helix / Quad Cortex auto-split & auto-collapse behavior (Mono mode only — never hijack Stereo L/R!).
   const int cur_mode = static_cast<int>(std::lround(p_split_mode_->load(std::memory_order_relaxed)));
-  int cur_sc = static_cast<int>(std::lround(p_split_col_->load(std::memory_order_relaxed)));
-  int cur_mc = static_cast<int>(std::lround(p_split_col_->load(std::memory_order_relaxed) + 1));
-  cur_mc = static_cast<int>(std::lround(p_merge_col_->load(std::memory_order_relaxed)));
+  const bool is_stereo = (apvts_.getRawParameterValue("stereo_input")->load() > 0.5f) || (cur_mode == 2);
+  if (!is_stereo)
+  {
+    const int cur_sc = static_cast<int>(std::lround(p_split_col_->load(std::memory_order_relaxed)));
+    const int cur_mc = static_cast<int>(std::lround(p_merge_col_->load(std::memory_order_relaxed)));
 
-  if (tr == 1)
-  {
-    if (cur_mode == 0)
+    if (tr == 1)
     {
-      set_param_value(apvts_, "split_mode", 1.0f); // Y-Split
-      set_param_value(apvts_, "split_col", static_cast<float>(tc));
-      set_param_value(apvts_, "merge_col", static_cast<float>(std::min(core::SignalGraph::kMaxCols, tc + 1)));
+      if (cur_mode == 0)
+      {
+        set_param_value(apvts_, "split_mode", 1.0f); // Y-Split
+        set_param_value(apvts_, "split_col", static_cast<float>(tc));
+        set_param_value(apvts_, "merge_col", static_cast<float>(std::min(core::SignalGraph::kMaxCols, tc + 1)));
+      }
+      else
+      {
+        const int new_sc = std::min(cur_sc, tc);
+        const int new_mc = std::max(cur_mc, tc + 1);
+        set_param_value(apvts_, "split_col", static_cast<float>(new_sc));
+        set_param_value(apvts_, "merge_col", static_cast<float>(new_mc));
+      }
     }
-    else
+    else if (fr == 1 && cur_mode != 0)
     {
-      const int new_sc = std::min(cur_sc, tc);
-      const int new_mc = std::max(cur_mc, tc + 1);
-      set_param_value(apvts_, "split_col", static_cast<float>(new_sc));
-      set_param_value(apvts_, "merge_col", static_cast<float>(new_mc));
+      // If Row 1 has zero enabled blocks left, collapse cleanly back to Series.
+      bool any_row1 = false;
+      for (int c = 0; c < core::SignalGraph::kMaxCols; ++c)
+        if (apvts_.getRawParameterValue(slot_param_id(1, c, "en"))->load() > 0.5f)
+          any_row1 = true;
+      if (!any_row1)
+        set_param_value(apvts_, "split_mode", 0.0f);
     }
-  }
-  else if (fr == 1 && cur_mode != 0)
-  {
-    // If Row 1 has zero enabled blocks left, collapse cleanly back to Series.
-    bool any_row1 = false;
-    for (int c = 0; c < core::SignalGraph::kMaxCols; ++c)
-      if (apvts_.getRawParameterValue(slot_param_id(1, c, "en"))->load() > 0.5f)
-        any_row1 = true;
-    if (!any_row1)
-      set_param_value(apvts_, "split_mode", 0.0f);
   }
 
   sync_params_to_engine();

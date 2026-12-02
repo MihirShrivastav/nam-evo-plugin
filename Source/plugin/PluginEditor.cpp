@@ -111,6 +111,12 @@ void NamEvoAudioProcessorEditor::refresh_state()
   state_.preset_active_path = processor_.active_preset_file().getFullPathName();
   if (state_.preset_toast_ticks > 0)
     --state_.preset_toast_ticks;
+
+  state_.t3k_signed_in = processor_.t3k().is_signed_in();
+  state_.t3k_signing_in = processor_.t3k().is_signing_in();
+  state_.t3k_has_client_id = processor_.t3k().has_client_id();
+  state_.t3k_username = processor_.t3k().username();
+  state_.t3k_caret_visible = (((juce::Time::getMillisecondCounter() - t3k_caret_reset_ms_) / 530u) % 2u) == 0u;
   state_.stereo_input = (get_param_val(ap, "stereo_input") > 0.5f) ||
                         (static_cast<int>(std::lround(get_param_val(ap, "split_mode"))) == 2);
   state_.split_mode = static_cast<core::SplitMode>(static_cast<int>(std::lround(get_param_val(ap, "split_mode"))));
@@ -193,7 +199,7 @@ void NamEvoAudioProcessorEditor::refresh_state()
     }
   }
 
-  // Refresh hierarchical folder browser (or live search) when Library overlay is open.
+  // Refresh 2-pane full-canvas folder tree & file list when Library overlay is open.
   if (state_.open_overlay == OverlayKind::Library)
   {
     const auto roots = processor_.library().roots(state_.library_tab);
@@ -201,14 +207,83 @@ void NamEvoAudioProcessorEditor::refresh_state()
     for (const auto& r : roots)
       state_.library_roots.push_back(r.getFullPathName());
 
+    state_.library_folders.clear();
     state_.library_rows.clear();
     state_.library_breadcrumbs.clear();
     const juce::String active_asset = processor_.slot_asset_path(state_.selected_path, state_.selected_slot);
 
-    if (state_.library_search.isNotEmpty())
+    const auto trees = processor_.library().folder_trees(state_.library_tab);
+    auto count_files = [](const auto& self, const FolderNode& n) -> int
     {
-      const auto matches = processor_.library().search(state_.library_tab, state_.library_search, false);
-      state_.library_count_text = juce::String(matches.size()) + " found";
+      int c = static_cast<int>(n.files.size());
+      for (const auto& sub : n.subfolders)
+        c += self(self, sub);
+      return c;
+    };
+    auto has_active_under = [&](const auto& self, const FolderNode& n) -> bool
+    {
+      if (active_asset.isEmpty()) return false;
+      for (const auto& f : n.files)
+        if (f.full_path == active_asset) return true;
+      for (const auto& sub : n.subfolders)
+        if (self(self, sub)) return true;
+      return false;
+    };
+
+    int total_all = 0;
+    bool any_active = false;
+    for (const auto& t : trees)
+    {
+      total_all += count_files(count_files, t);
+      if (has_active_under(has_active_under, t))
+        any_active = true;
+    }
+
+    {
+      LibraryFolderRow all_row{};
+      all_row.name = "All Files";
+      all_row.full_path = {};
+      all_row.depth = 0;
+      all_row.file_count = total_all;
+      all_row.is_root = false;
+      all_row.is_selected = state_.library_current_dir.isEmpty();
+      all_row.has_active_child = any_active;
+      state_.library_folders.push_back(std::move(all_row));
+    }
+
+    const FolderNode* cur_node = nullptr;
+    auto walk_folders = [&](const auto& self, const FolderNode& n, int depth) -> void
+    {
+      const int fc = count_files(count_files, n);
+      if (depth > 0 && fc <= 0)
+        return;
+      LibraryFolderRow fr{};
+      fr.name = n.name;
+      fr.full_path = n.full_path;
+      fr.depth = depth;
+      fr.file_count = fc;
+      fr.is_root = (depth == 0);
+      fr.is_selected = (state_.library_current_dir.isNotEmpty() && n.full_path == state_.library_current_dir);
+      fr.has_active_child = has_active_under(has_active_under, n);
+      if (fr.is_selected)
+        cur_node = &n;
+      state_.library_folders.push_back(std::move(fr));
+      for (const auto& sub : n.subfolders)
+        self(self, sub, depth + 1);
+    };
+    for (const auto& t : trees)
+      walk_folders(walk_folders, t, 0);
+
+    if (state_.library_current_dir.isNotEmpty() && cur_node == nullptr)
+    {
+      state_.library_current_dir = {};
+      if (!state_.library_folders.empty())
+        state_.library_folders[0].is_selected = true;
+    }
+
+    if (state_.library_search.trim().isNotEmpty())
+    {
+      const auto matches = processor_.library().search(state_.library_tab, state_.library_search.trim(), false);
       for (const auto& e : matches)
       {
         LibraryRow row{};
@@ -219,115 +294,49 @@ void NamEvoAudioProcessorEditor::refresh_state()
         row.meta = e.folder_rel;
         state_.library_rows.push_back(std::move(row));
       }
+      state_.library_breadcrumbs.push_back("Search results");
+    }
+    else if (cur_node == nullptr)
+    {
+      const auto all_files = processor_.library().search(state_.library_tab, "", false);
+      for (const auto& e : all_files)
+      {
+        LibraryRow row{};
+        row.is_folder = false;
+        row.is_active = active_asset.isNotEmpty() && (e.full_path == active_asset);
+        row.name = e.name;
+        row.full_path = e.full_path;
+        row.meta = e.folder_rel;
+        state_.library_rows.push_back(std::move(row));
+      }
+      state_.library_breadcrumbs.push_back("All Folders");
     }
     else
     {
-      const auto trees = processor_.library().folder_trees(state_.library_tab);
-      auto count_files = [](const auto& self, const FolderNode& n) -> int
+      auto collect_files = [&](const auto& self, const FolderNode& n, const juce::String& rel) -> void
       {
-        int c = static_cast<int>(n.files.size());
-        for (const auto& sub : n.subfolders)
-          c += self(self, sub);
-        return c;
-      };
-      auto has_active_under = [&](const auto& self, const FolderNode& n) -> bool
-      {
-        if (active_asset.isEmpty()) return false;
         for (const auto& f : n.files)
-          if (f.full_path == active_asset) return true;
-        for (const auto& sub : n.subfolders)
-          if (self(self, sub)) return true;
-        return false;
-      };
-
-      // Locate current directory node in trees and record breadcrumb trail.
-      const FolderNode* cur_node = nullptr;
-      std::vector<juce::String> trail;
-      if (state_.library_current_dir.isNotEmpty())
-      {
-        auto find_node = [&](const auto& self, const FolderNode& n) -> const FolderNode*
-        {
-          if (n.full_path == state_.library_current_dir)
-          {
-            trail.push_back(n.name);
-            return &n;
-          }
-          for (const auto& sub : n.subfolders)
-          {
-            if (const auto* hit = self(self, sub))
-            {
-              trail.push_back(n.name);
-              return hit;
-            }
-          }
-          return nullptr;
-        };
-        for (const auto& t : trees)
-        {
-          if ((cur_node = find_node(find_node, t)) != nullptr)
-            break;
-        }
-        if (cur_node == nullptr)
-          state_.library_current_dir = {};
-      }
-
-      state_.library_breadcrumbs.push_back("Folders");
-      if (cur_node == nullptr)
-      {
-        // Root view: show added library root folders (with Remove button).
-        for (const auto& t : trees)
-        {
-          LibraryRow row{};
-          row.is_folder = true;
-          row.is_root = true;
-          row.has_active_child = has_active_under(has_active_under, t);
-          row.name = t.name;
-          row.full_path = t.full_path;
-          row.meta = juce::String(count_files(count_files, t));
-          state_.library_rows.push_back(std::move(row));
-        }
-        state_.library_count_text = juce::String(trees.size()) + (trees.size() == 1 ? " folder" : " folders");
-      }
-      else
-      {
-        for (auto it = trail.rbegin(); it != trail.rend(); ++it)
-          state_.library_breadcrumbs.push_back(*it);
-
-        int n_folders = 0;
-        for (const auto& sub : cur_node->subfolders)
-        {
-          const int fc = count_files(count_files, sub);
-          if (fc <= 0)
-            continue;
-          LibraryRow row{};
-          row.is_folder = true;
-          row.is_root = false;
-          row.has_active_child = has_active_under(has_active_under, sub);
-          row.name = sub.name;
-          row.full_path = sub.full_path;
-          row.meta = juce::String(fc);
-          state_.library_rows.push_back(std::move(row));
-          ++n_folders;
-        }
-        const int n_files = static_cast<int>(cur_node->files.size());
-        for (const auto& f : cur_node->files)
         {
           LibraryRow row{};
           row.is_folder = false;
           row.is_active = active_asset.isNotEmpty() && (f.full_path == active_asset);
           row.name = f.name;
           row.full_path = f.full_path;
+          row.meta = rel;
           state_.library_rows.push_back(std::move(row));
         }
-        if (n_folders > 0 && n_files > 0)
-          state_.library_count_text = juce::String(n_folders) + " dir / " + juce::String(n_files);
-        else if (n_folders > 0)
-          state_.library_count_text = juce::String(n_folders) + (n_folders == 1 ? " folder" : " folders");
-        else
-          state_.library_count_text = juce::String(n_files) + (n_files == 1 ? " file" : " files");
-      }
+        for (const auto& sub : n.subfolders)
+          self(self, sub, rel.isEmpty() ? sub.name : (rel + "/" + sub.name));
+      };
+      collect_files(collect_files, *cur_node, {});
+      state_.library_breadcrumbs.push_back(cur_node->name);
     }
-    const int max_scroll = std::max(0, static_cast<int>(state_.library_rows.size()) - 10);
+
+    const int n_files = static_cast<int>(state_.library_rows.size());
+    state_.library_count_text = juce::String(n_files) + (n_files == 1 ? " file" : " files");
+    const int max_fscroll = std::max(0, static_cast<int>(state_.library_folders.size()) - 12);
+    state_.library_folder_scroll = std::clamp(state_.library_folder_scroll, 0, max_fscroll);
+    const int max_scroll = std::max(0, n_files - 10);
     state_.library_scroll = std::clamp(state_.library_scroll, 0, max_scroll);
   }
 
@@ -342,11 +351,19 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
   state_.inspector_pills.clear();
   state_.inspector_knobs.clear();
   state_.inspector_subtitle = "";
+  state_.inspector_asset_card_visible = false;
+  state_.inspector_asset_has_file = false;
+  state_.inspector_asset_is_t3k = false;
+  state_.inspector_asset_is_ir = false;
+  state_.inspector_asset_name = {};
+  state_.inspector_asset_sub = {};
+  state_.inspector_asset_creator = {};
+  state_.inspector_asset_gear = {};
 
   const auto hdr = Layout::inspectorHeaderRect();
-  // Clean 2-row vertically-centered left zone inside hdr (w = 340, h = 136).
-  const float tier1_y = hdr.y + 18.0f;
-  const float tier2_y = hdr.y + 62.0f;
+  // Align Tier 1 flush with the top of the right-side knob cards (hdr.y + 4.0f).
+  const float tier1_y = hdr.y + 4.0f;
+  const float tier2_y = hdr.y + 50.0f;
 
   auto add_knob = [&](int idx, int total, const juce::String& pid, const juce::String& label,
                       const juce::String& val_text, uint32_t accent, bool bipolar = false,
@@ -402,9 +419,15 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
     if (!card.enabled)
     {
       state_.inspector_title = "Add Block";
-      add_pill(hdr.x,           tier2_y, 108.0f, 34.0f, "slot_add_nam",  "+ NAM Block",  false, palette::namRed, PillIcon::None, PillStyle::Normal, palette::namRed);
-      add_pill(hdr.x + 116.0f,  tier2_y, 102.0f, 34.0f, "slot_add_ir",   "+ IR Block",   false, palette::irBlue, PillIcon::None, PillStyle::Normal, palette::irBlue);
-      add_pill(hdr.x + 226.0f,  tier2_y, 114.0f, 34.0f, "slot_add_gate", "+ Gate Block", false, palette::green,  PillIcon::None, PillStyle::Normal, palette::green);
+      const auto insp = Layout::inspectorCardRect();
+      const float bw = 132.0f;
+      const float bh = 38.0f;
+      const float gap = 12.0f;
+      const float start_x = insp.cx() - (bw * 3.0f + gap * 2.0f) * 0.5f;
+      const float by = insp.y + 94.0f;
+      add_pill(start_x,                  by, bw, bh, "slot_add_nam",  "+ NAM Block",  false, palette::white);
+      add_pill(start_x + bw + gap,       by, bw, bh, "slot_add_ir",   "+ IR Block",   false, palette::white);
+      add_pill(start_x + (bw + gap) * 2, by, bw, bh, "slot_add_gate", "+ Gate Block", false, palette::white);
       return;
     }
 
@@ -418,6 +441,7 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
       const bool post = get_param_val(ap, pid("nam_eq_pos")) > 0.5f;
       const bool tight = get_param_val(ap, pid("nam_tight_on")) > 0.5f;
       const bool byp = get_param_val(ap, pid("nam_byp")) > 0.5f;
+      const bool nam_muted = get_param_val(ap, pid("nam_mute")) > 0.5f;
 
       // Tier 1 (exact 340 px): Title + Full chip | [1x|2x|4x] capsule + Trash + Power (flush right).
       add_pill(hdr.x + 96.0f, tier1_y + 2.0f, 44.0f, 24.0f, "nam_qual",
@@ -435,11 +459,34 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
       add_pill(trash_x, tier1_y, 28.0f, 28.0f, "slot_remove", "", false, palette::namRed, PillIcon::Trash);
       add_pill(pwr_x,   tier1_y, 28.0f, 28.0f, "slot_bypass", "", !byp,  palette::namRed, PillIcon::Power);
 
-      // Tier 2 (exact 340 px): Unified model picker (30 + 2 + 276 + 2 + 30 = 340).
-      const juce::String model_lbl = card.has_asset ? card.title : "Load .nam model...";
-      add_pill(hdr.x,          tier2_y, 30.0f,  34.0f, "slot_prev",   "",        false, palette::white, PillIcon::Prev);
-      add_pill(hdr.x + 32.0f,  tier2_y, 276.0f, 34.0f, "slot_browse", model_lbl, false, palette::white, PillIcon::Folder);
-      add_pill(hdr.x + 310.0f, tier2_y, 30.0f,  34.0f, "slot_next",   "",        false, palette::white, PillIcon::Next);
+      // Active Model Card (340 x 120 px, flush bottom with right knob cards) + compact < > steppers top-right.
+      const auto raw_path = processor_.slot_asset_path(p, s);
+      const juce::File af(raw_path);
+      const bool from_t3k = raw_path.isNotEmpty() && af.isAChildOf(T3kClient::cache_root_dir());
+      state_.inspector_asset_card_visible = true;
+      state_.inspector_asset_has_file = card.has_asset;
+      state_.inspector_asset_is_t3k = from_t3k;
+      state_.inspector_asset_is_ir = false;
+      state_.inspector_asset_name = card.title;
+      if (from_t3k)
+      {
+        const auto dn = af.getParentDirectory().getFileName();
+        const int tid = dn.startsWithIgnoreCase("tone_") ? dn.substring(5).getIntValue() : 0;
+        const auto meta = processor_.t3k().cached_pack_meta(tid);
+        state_.inspector_asset_sub = meta.title;
+        state_.inspector_asset_creator = meta.creator.isNotEmpty() ? ("@" + meta.creator) : "";
+        state_.inspector_asset_gear = meta.gear.isNotEmpty() ? meta.gear : "NAM A2";
+      }
+      else
+      {
+        state_.inspector_asset_sub = raw_path.isNotEmpty() ? af.getParentDirectory().getFileName() : "";
+        state_.inspector_asset_creator = {};
+        state_.inspector_asset_gear = "NAM";
+      }
+
+      const float card_y = hdr.y + 44.0f;
+      add_pill(hdr.right() - 62.0f, card_y + 10.0f, 24.0f, 24.0f, "slot_prev", "", false, palette::white, PillIcon::Prev);
+      add_pill(hdr.right() - 34.0f, card_y + 10.0f, 24.0f, 24.0f, "slot_next", "", false, palette::white, PillIcon::Next);
 
       // Right knobs: Gain | Tight (with top-right power dot) | Unified EQ card (Pre|Post) | Level.
       add_knob(0, 6, pid("nam_gain"), "Gain", KnobLogic::format_db(get_param_val(ap, pid("nam_gain"))), palette::namRed, true);
@@ -450,14 +497,20 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
       add_mini_pwr(tight_r, "nam_tight", tight, palette::namRed);
 
       const auto eq_g = add_group(2, 4, 6, "EQ");
-      const RectF pre_btn{eq_g.right() - 46.0f, eq_g.y + 4.0f, 38.0f, 18.0f};
+      const RectF pre_btn{eq_g.right() - 52.0f, eq_g.y + 7.0f, 40.0f, 20.0f};
       state_.inspector_capsules.push_back({pre_btn, palette::well});
       add_pill(pre_btn.x, pre_btn.y, pre_btn.w, pre_btn.h, "nam_eq_pos", "Pre", !post, palette::namRed, PillIcon::None, PillStyle::MiniSeg);
 
       add_knob(2, 6, pid("nam_bass"),   "Bass",   KnobLogic::format_db(get_param_val(ap, pid("nam_bass"))),   palette::namRed, true, false, false);
+      state_.inspector_knobs.back().rect.x += 16.0f;
       add_knob(3, 6, pid("nam_mid"),    "Mid",    KnobLogic::format_db(get_param_val(ap, pid("nam_mid"))),    palette::namRed, true, false, false);
       add_knob(4, 6, pid("nam_treble"), "Treble", KnobLogic::format_db(get_param_val(ap, pid("nam_treble"))), palette::namRed, true, false, false);
-      add_knob(5, 6, pid("nam_lvl"),    "Level",  KnobLogic::format_db(get_param_val(ap, pid("nam_lvl"))),    palette::namRed, true);
+      state_.inspector_knobs.back().rect.x -= 16.0f;
+      const auto lvl_r = add_knob(5, 6, pid("nam_lvl"), "Level",
+                                  nam_muted ? "MUTED" : KnobLogic::format_db(get_param_val(ap, pid("nam_lvl"))),
+                                  palette::namRed, true, nam_muted);
+      add_pill(lvl_r.right() - 32.0f, lvl_r.y + 6.0f, 26.0f, 26.0f, "nam_mute", "",
+               nam_muted, palette::namRed, nam_muted ? PillIcon::SpeakerMuted : PillIcon::SpeakerOn);
     }
     else if (card.kind == core::BlockKind::Ir)
     {
@@ -466,6 +519,7 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
       const auto pid = [&](const char* suf) { return NamEvoAudioProcessor::slot_param_id(p, s, suf); };
       const bool pol = get_param_val(ap, pid("ir_pol")) > 0.5f;
       const bool byp = get_param_val(ap, pid("ir_byp")) > 0.5f;
+      const bool ir_muted = get_param_val(ap, pid("ir_mute")) > 0.5f;
 
       // Tier 1: Title | Phase Inv + Trash + Power (flush right at 340 px).
       const float pwr_x = hdr.right() - 28.0f;
@@ -474,11 +528,34 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
       add_pill(trash_x,         tier1_y,        28.0f, 28.0f, "slot_remove", "", false, palette::namRed, PillIcon::Trash);
       add_pill(pwr_x,           tier1_y,        28.0f, 28.0f, "slot_bypass", "", !byp,  palette::irBlue, PillIcon::Power);
 
-      // Tier 2 (exact 340 px): Unified IR picker.
-      const juce::String ir_lbl = card.has_asset ? card.title : "Load .wav IR...";
-      add_pill(hdr.x,          tier2_y, 30.0f,  34.0f, "slot_prev",   "",     false, palette::white, PillIcon::Prev);
-      add_pill(hdr.x + 32.0f,  tier2_y, 276.0f, 34.0f, "slot_browse", ir_lbl, false, palette::white, PillIcon::Folder);
-      add_pill(hdr.x + 310.0f, tier2_y, 30.0f,  34.0f, "slot_next",   "",     false, palette::white, PillIcon::Next);
+      // Active IR Card (340 x 120 px, flush bottom with right knob cards) + compact < > steppers top-right.
+      const auto raw_path = processor_.slot_asset_path(p, s);
+      const juce::File af(raw_path);
+      const bool from_t3k = raw_path.isNotEmpty() && af.isAChildOf(T3kClient::cache_root_dir());
+      state_.inspector_asset_card_visible = true;
+      state_.inspector_asset_has_file = card.has_asset;
+      state_.inspector_asset_is_t3k = from_t3k;
+      state_.inspector_asset_is_ir = true;
+      state_.inspector_asset_name = card.title;
+      if (from_t3k)
+      {
+        const auto dn = af.getParentDirectory().getFileName();
+        const int tid = dn.startsWithIgnoreCase("tone_") ? dn.substring(5).getIntValue() : 0;
+        const auto meta = processor_.t3k().cached_pack_meta(tid);
+        state_.inspector_asset_sub = meta.title;
+        state_.inspector_asset_creator = meta.creator.isNotEmpty() ? ("@" + meta.creator) : "";
+        state_.inspector_asset_gear = meta.gear.isNotEmpty() ? meta.gear : "IR";
+      }
+      else
+      {
+        state_.inspector_asset_sub = raw_path.isNotEmpty() ? af.getParentDirectory().getFileName() : "";
+        state_.inspector_asset_creator = {};
+        state_.inspector_asset_gear = "IR";
+      }
+
+      const float card_y = hdr.y + 44.0f;
+      add_pill(hdr.right() - 62.0f, card_y + 10.0f, 24.0f, 24.0f, "slot_prev", "", false, palette::white, PillIcon::Prev);
+      add_pill(hdr.right() - 34.0f, card_y + 10.0f, 24.0f, 24.0f, "slot_next", "", false, palette::white, PillIcon::Next);
 
       // Right knobs: Unified Low/High Cut card (no tag) | Delay | Mix | Level.
       add_group(0, 1, 6);
@@ -486,7 +563,11 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
       add_knob(1, 6, pid("ir_lpf"), "High Cut", KnobLogic::format_hz(get_param_val(ap, pid("ir_lpf"))),  palette::irBlue, false, false, false);
       add_knob(2, 6, pid("ir_del"), "Delay",    KnobLogic::format_ms(get_param_val(ap, pid("ir_del"))),  palette::irBlue);
       add_knob(3, 6, pid("ir_mix"), "Mix",      KnobLogic::format_pct(get_param_val(ap, pid("ir_mix"))), palette::irBlue);
-      add_knob(4, 6, pid("ir_lvl"), "Level",    KnobLogic::format_db(get_param_val(ap, pid("ir_lvl"))),  palette::irBlue, true);
+      const auto lvl_r = add_knob(4, 6, pid("ir_lvl"), "Level",
+                                  ir_muted ? "MUTED" : KnobLogic::format_db(get_param_val(ap, pid("ir_lvl"))),
+                                  palette::irBlue, true, ir_muted);
+      add_pill(lvl_r.right() - 32.0f, lvl_r.y + 6.0f, 26.0f, 26.0f, "ir_mute", "",
+               ir_muted, palette::namRed, ir_muted ? PillIcon::SpeakerMuted : PillIcon::SpeakerOn);
     }
     else // BlockKind::Gate
     {
@@ -639,6 +720,14 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
 
 void NamEvoAudioProcessorEditor::paint(juce::Graphics& g)
 {
+  const bool native_1x = (getWidth() == static_cast<int>(Layout::kWidth) &&
+                          getHeight() == static_cast<int>(Layout::kHeight));
+  if (native_1x)
+  {
+    Painter::paint_all(g, fonts_, state_);
+    return;
+  }
+
   const float sx = static_cast<float>(getWidth()) / Layout::kWidth;
   const float sy = static_cast<float>(getHeight()) / Layout::kHeight;
   g.saveState();
@@ -665,34 +754,53 @@ void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
   if (state_.open_overlay == OverlayKind::Library)
   {
     const auto r = Layout::librarySheetRect();
-    const RectF srch{r.x + 16.0f, r.y + 49.0f, r.w - 32.0f, 30.0f};
-    const RectF nav{r.x + 16.0f, r.y + 87.0f, r.w - 32.0f, 28.0f};
+    const RectF left_pane{r.x + 16.0f, r.y + 54.0f, 296.0f, r.h - 70.0f};
+    const float rx = left_pane.right() + 12.0f;
+    const float rw = r.right() - 16.0f - rx;
+    const RectF srch{rx, r.y + 54.0f, rw, 34.0f};
+    const RectF src_cap{r.x + 230.0f, r.y + 14.0f, 236.0f, 28.0f};
 
-    if (RectF{r.x + 94.0f, r.y + 15.0f, 52.0f, 22.0f}.contains(pt.x, pt.y)) hov = "lib_tab_nam";
-    else if (RectF{r.x + 146.0f, r.y + 15.0f, 44.0f, 22.0f}.contains(pt.x, pt.y)) hov = "lib_tab_ir";
-    else if (RectF{r.right() - 196.0f, r.y + 13.0f, 68.0f, 26.0f}.contains(pt.x, pt.y)) hov = "lib_open_file";
-    else if (RectF{r.right() - 122.0f, r.y + 13.0f, 74.0f, 26.0f}.contains(pt.x, pt.y)) hov = "lib_add_folder";
-    else if (RectF{r.right() - 42.0f, r.y + 13.0f, 26.0f, 26.0f}.contains(pt.x, pt.y)) hov = "overlay_close";
-    else if (state_.library_search.isNotEmpty() && RectF{srch.right() - 26.0f, srch.y + 3.0f, 24.0f, 24.0f}.contains(pt.x, pt.y)) hov = "lib_search_clear";
-    else if (RectF{nav.x + 2.0f, nav.y + 2.0f, 24.0f, 24.0f}.contains(pt.x, pt.y)) hov = "lib_back";
+    if (RectF{r.x + 16.0f, r.y + 14.0f, 72.0f, 28.0f}.contains(pt.x, pt.y)) hov = "lib_back_close";
+    else if (RectF{src_cap.x + 2.0f, src_cap.y + 2.0f, 116.0f, 24.0f}.contains(pt.x, pt.y)) hov = "src_local";
+    else if (RectF{src_cap.x + 118.0f, src_cap.y + 2.0f, 116.0f, 24.0f}.contains(pt.x, pt.y)) hov = "src_t3k";
+    else if (RectF{r.right() - 242.0f, r.y + 14.0f, 96.0f, 28.0f}.contains(pt.x, pt.y)) hov = "lib_add_folder";
+    else if (RectF{r.right() - 140.0f, r.y + 14.0f, 96.0f, 28.0f}.contains(pt.x, pt.y)) hov = "lib_open_file";
+    else if (RectF{r.right() - 36.0f, r.y + 14.0f, 22.0f, 28.0f}.contains(pt.x, pt.y)) hov = "overlay_close";
+    else if (state_.library_search.isNotEmpty() && RectF{srch.right() - 28.0f, srch.y + 4.0f, 24.0f, 26.0f}.contains(pt.x, pt.y)) hov = "lib_search_clear";
+    else if (left_pane.contains(pt.x, pt.y))
+    {
+      const float fy = left_pane.y + 34.0f;
+      const float frow_h = 34.0f;
+      const int max_frows = std::max(1, static_cast<int>((left_pane.bottom() - fy - 8.0f) / frow_h));
+      for (int i = 0; i < max_frows; ++i)
+      {
+        const int idx = state_.library_folder_scroll + i;
+        if (idx >= static_cast<int>(state_.library_folders.size())) break;
+        const RectF row{left_pane.x + 8.0f, fy + static_cast<float>(i) * frow_h, left_pane.w - 16.0f, frow_h - 4.0f};
+        if (row.contains(pt.x, pt.y))
+        {
+          if (state_.library_folders[static_cast<std::size_t>(idx)].is_root &&
+              RectF{row.right() - 26.0f, row.y + 3.0f, 22.0f, 24.0f}.contains(pt.x, pt.y))
+            hov = "lib_frm_" + juce::String(i);
+          else
+            hov = "lib_frow_" + juce::String(i);
+          break;
+        }
+      }
+    }
     else
     {
-      const float list_y = r.y + 123.0f;
-      const float row_h = 34.0f;
-      const int max_rows = static_cast<int>((r.bottom() - list_y - 14.0f) / row_h);
+      const float list_y = r.y + 124.0f;
+      const float row_h = 38.0f;
+      const int max_rows = std::max(1, static_cast<int>((r.bottom() - list_y - 14.0f) / row_h));
       for (int i = 0; i < max_rows; ++i)
       {
         const int idx = state_.library_scroll + i;
-        if (idx >= static_cast<int>(state_.library_rows.size()))
-          break;
-        const RectF row{r.x + 16.0f, list_y + static_cast<float>(i) * row_h, r.w - 32.0f, row_h - 4.0f};
+        if (idx >= static_cast<int>(state_.library_rows.size())) break;
+        const RectF row{rx, list_y + static_cast<float>(i) * row_h, rw, row_h - 4.0f};
         if (row.contains(pt.x, pt.y))
         {
-          const auto& item = state_.library_rows[static_cast<std::size_t>(idx)];
-          if (item.is_folder && item.is_root && RectF{row.right() - 28.0f, row.y + 3.0f, 24.0f, 24.0f}.contains(pt.x, pt.y))
-            hov = "lib_rm_" + juce::String(i);
-          else
-            hov = "lib_row_" + juce::String(i);
+          hov = "lib_row_" + juce::String(i);
           break;
         }
       }
@@ -745,7 +853,7 @@ void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
       if (hov.isEmpty())
       {
         const float bottom_pad = state_.preset_toast_ticks > 0 ? 30.0f : 12.0f;
-        const float row_h = 34.0f;
+        const float row_h = 38.0f;
         const int max_rows = std::max(1, static_cast<int>((r.bottom() - cur_y - bottom_pad) / row_h));
         for (int i = 0; i < max_rows; ++i)
         {
@@ -779,7 +887,6 @@ void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
     else if (Layout::abARect().contains(pt.x, pt.y)) hov = "ab_a";
     else if (Layout::abBRect().contains(pt.x, pt.y)) hov = "ab_b";
     else if (Layout::topMuteRect().contains(pt.x, pt.y)) hov = "top_mute";
-    else if (Layout::libraryPillRect().contains(pt.x, pt.y)) hov = "top_library";
     else if (Layout::tunerPillRect().contains(pt.x, pt.y)) hov = "top_tuner";
     else if (Layout::lufsPillRect().contains(pt.x, pt.y)) hov = "top_lufs";
     else if (Layout::cpuPillRect().contains(pt.x, pt.y)) hov = "top_cpu";
@@ -840,6 +947,12 @@ void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
       for (const auto& p : state_.inspector_pills)
         if (p.rect.contains(pt.x, pt.y)) { hov = p.id; break; }
     }
+    if (hov.isEmpty() && state_.inspector_asset_card_visible)
+    {
+      const auto hdr = Layout::inspectorHeaderRect();
+      if (RectF{hdr.x, hdr.y + 44.0f, hdr.w, 120.0f}.contains(pt.x, pt.y))
+        hov = "slot_asset_card";
+    }
     if (hov.isEmpty())
     {
       for (const auto& k : state_.inspector_knobs)
@@ -862,10 +975,13 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
   if (state_.open_overlay == OverlayKind::Library)
   {
     const auto r = Layout::librarySheetRect();
-    const RectF srch{r.x + 16.0f, r.y + 49.0f, r.w - 32.0f, 30.0f};
-    const RectF nav{r.x + 16.0f, r.y + 87.0f, r.w - 32.0f, 28.0f};
+    const RectF left_pane{r.x + 16.0f, r.y + 54.0f, 296.0f, r.h - 70.0f};
+    const float rx = left_pane.right() + 12.0f;
+    const float rw = r.right() - 16.0f - rx;
+    const RectF srch{rx, r.y + 54.0f, rw, 34.0f};
+    const RectF src_cap{r.x + 230.0f, r.y + 14.0f, 236.0f, 28.0f};
 
-    if (!r.contains(pt.x, pt.y) && !Layout::libraryPillRect().contains(pt.x, pt.y))
+    if (!r.contains(pt.x, pt.y))
     {
       state_.open_overlay = OverlayKind::None;
       state_.library_search_focused = false;
@@ -874,15 +990,16 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
       return;
     }
 
-    // Search bar click & clear button.
     if (srch.contains(pt.x, pt.y))
     {
-      if (state_.library_search.isNotEmpty() && RectF{srch.right() - 26.0f, srch.y + 3.0f, 24.0f, 24.0f}.contains(pt.x, pt.y))
+      if (state_.library_search.isNotEmpty() && RectF{srch.right() - 28.0f, srch.y + 4.0f, 24.0f, 26.0f}.contains(pt.x, pt.y))
       {
         state_.library_search = {};
         state_.library_scroll = 0;
       }
       state_.library_search_focused = true;
+      t3k_caret_reset_ms_ = juce::Time::getMillisecondCounter();
+      state_.t3k_caret_visible = true;
       grabKeyboardFocus();
       refresh_state();
       repaint();
@@ -890,77 +1007,48 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
     }
     state_.library_search_focused = false;
 
-    if (RectF{r.x + 94.0f, r.y + 15.0f, 52.0f, 22.0f}.contains(pt.x, pt.y))
-    {
-      state_.library_tab = AssetKind::Nam;
-      state_.library_current_dir = {};
-      state_.library_scroll = 0;
-      refresh_state();
-      repaint();
-      return;
-    }
-    if (RectF{r.x + 146.0f, r.y + 15.0f, 44.0f, 22.0f}.contains(pt.x, pt.y))
-    {
-      state_.library_tab = AssetKind::Ir;
-      state_.library_current_dir = {};
-      state_.library_scroll = 0;
-      refresh_state();
-      repaint();
-      return;
-    }
-    if (RectF{r.right() - 196.0f, r.y + 13.0f, 68.0f, 26.0f}.contains(pt.x, pt.y))
-    {
-      open_single_file_picker();
-      return;
-    }
-    if (RectF{r.right() - 122.0f, r.y + 13.0f, 74.0f, 26.0f}.contains(pt.x, pt.y))
-    {
-      open_folder_picker();
-      return;
-    }
-    if (RectF{r.right() - 42.0f, r.y + 13.0f, 26.0f, 26.0f}.contains(pt.x, pt.y))
+    // Header actions: [< Back] | [Local Files | TONE3000] | [+ Folder] [Open File] [x]
+    if (RectF{r.x + 16.0f, r.y + 14.0f, 72.0f, 28.0f}.contains(pt.x, pt.y) ||
+        RectF{r.right() - 36.0f, r.y + 14.0f, 22.0f, 28.0f}.contains(pt.x, pt.y))
     {
       state_.open_overlay = OverlayKind::None;
       refresh_state();
       repaint();
       return;
     }
-
-    // Navigation bar: Back button or clicking breadcrumbs jumps up.
-    if (nav.contains(pt.x, pt.y) && state_.library_current_dir.isNotEmpty() && state_.library_search.isEmpty())
+    if (RectF{src_cap.x + 118.0f, src_cap.y + 2.0f, 116.0f, 24.0f}.contains(pt.x, pt.y))
     {
-      const juce::File cur(state_.library_current_dir);
-      bool at_root = false;
-      for (const auto& rt : processor_.library().roots(state_.library_tab))
-      {
-        if (rt.getFullPathName() == state_.library_current_dir)
-          at_root = true;
-      }
-      state_.library_current_dir = at_root ? juce::String{} : cur.getParentDirectory().getFullPathName();
-      state_.library_scroll = 0;
-      refresh_state();
-      repaint();
+      open_t3k_browser();
+      return;
+    }
+    if (RectF{r.right() - 242.0f, r.y + 14.0f, 96.0f, 28.0f}.contains(pt.x, pt.y))
+    {
+      open_folder_picker();
+      return;
+    }
+    if (RectF{r.right() - 140.0f, r.y + 14.0f, 96.0f, 28.0f}.contains(pt.x, pt.y))
+    {
+      open_single_file_picker();
       return;
     }
 
-    // Hierarchical folder & file rows.
-    const float list_y = r.y + 123.0f;
-    const float row_h = 34.0f;
-    const int max_rows = static_cast<int>((r.bottom() - list_y - 14.0f) / row_h);
-    for (int i = 0; i < max_rows; ++i)
+    // Left pane folder tree selection / root folder removal
+    if (left_pane.contains(pt.x, pt.y))
     {
-      const int idx = state_.library_scroll + i;
-      if (idx >= static_cast<int>(state_.library_rows.size()))
-        break;
-      const RectF row{r.x + 16.0f, list_y + static_cast<float>(i) * row_h, r.w - 32.0f, row_h - 4.0f};
-      if (row.contains(pt.x, pt.y))
+      const float fy = left_pane.y + 34.0f;
+      const float frow_h = 34.0f;
+      const int max_frows = std::max(1, static_cast<int>((left_pane.bottom() - fy - 8.0f) / frow_h));
+      for (int i = 0; i < max_frows; ++i)
       {
-        const auto item = state_.library_rows[static_cast<std::size_t>(idx)];
-        if (item.is_folder)
+        const int idx = state_.library_folder_scroll + i;
+        if (idx >= static_cast<int>(state_.library_folders.size())) break;
+        const RectF row{left_pane.x + 8.0f, fy + static_cast<float>(i) * frow_h, left_pane.w - 16.0f, frow_h - 4.0f};
+        if (row.contains(pt.x, pt.y))
         {
-          if (item.is_root && RectF{row.right() - 28.0f, row.y + 3.0f, 24.0f, 24.0f}.contains(pt.x, pt.y))
+          const auto folder = state_.library_folders[static_cast<std::size_t>(idx)];
+          if (folder.is_root && RectF{row.right() - 26.0f, row.y + 3.0f, 22.0f, 24.0f}.contains(pt.x, pt.y))
           {
-            processor_.library().remove_root(state_.library_tab, juce::File(item.full_path));
+            processor_.library().remove_root(state_.library_tab, juce::File(folder.full_path));
             processor_.library().rescan(state_.library_tab);
             processor_.library().save_config();
             state_.library_current_dir = {};
@@ -968,15 +1056,30 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
           }
           else
           {
-            state_.library_current_dir = item.full_path;
+            state_.library_current_dir = folder.full_path;
+            state_.library_search = {};
             state_.library_scroll = 0;
           }
           refresh_state();
           repaint();
           return;
         }
+      }
+      return;
+    }
 
-        // Load selected .nam or .wav file into the active slot.
+    // Right pane file list: load into the selected NAM or IR slot (strictly matching block kind).
+    const float list_y = r.y + 124.0f;
+    const float row_h = 38.0f;
+    const int max_rows = std::max(1, static_cast<int>((r.bottom() - list_y - 14.0f) / row_h));
+    for (int i = 0; i < max_rows; ++i)
+    {
+      const int idx = state_.library_scroll + i;
+      if (idx >= static_cast<int>(state_.library_rows.size())) break;
+      const RectF row{rx, list_y + static_cast<float>(i) * row_h, rw, row_h - 4.0f};
+      if (row.contains(pt.x, pt.y))
+      {
+        const auto item = state_.library_rows[static_cast<std::size_t>(idx)];
         const int p = state_.selected_path;
         const int s = state_.selected_slot;
         set_param_plain(processor_.apvts(), NamEvoAudioProcessor::slot_param_id(p, s, "en"), 1.0f);
@@ -986,6 +1089,7 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
           processor_.load_nam_async(p, s, item.full_path);
         else
           processor_.load_ir_async(p, s, item.full_path);
+        processor_.mark_preset_dirty();
         state_.selected_target = InspectorTarget::Slot;
         refresh_state();
         repaint();
@@ -1127,7 +1231,7 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
     }
 
     const float bottom_pad = state_.preset_toast_ticks > 0 ? 30.0f : 12.0f;
-    const float row_h = 34.0f;
+    const float row_h = 38.0f;
     const int max_rows = std::max(1, static_cast<int>((r.bottom() - cur_y - bottom_pad) / row_h));
     for (int i = 0; i < max_rows; ++i)
     {
@@ -1185,6 +1289,253 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
         }
         return;
       }
+    }
+    return;
+  }
+
+  if (state_.open_overlay == OverlayKind::Tone3000)
+  {
+    const auto r = Layout::t3kSheetRect();
+    const RectF srch_hit{r.x + 16.0f, r.y + 54.0f, r.w - 116.0f, 34.0f};
+    if (!srch_hit.contains(pt.x, pt.y))
+      state_.t3k_search_focused = false;
+
+    if (!r.contains(pt.x, pt.y))
+    {
+      state_.open_overlay = OverlayKind::None;
+      state_.t3k_search_focused = false;
+      refresh_state();
+      repaint();
+      return;
+    }
+
+    // Header actions: [< Back] | [Local Files | TONE3000] | [@user / Sign In] [x]
+    if (RectF{r.x + 16.0f, r.y + 14.0f, 72.0f, 28.0f}.contains(pt.x, pt.y) ||
+        RectF{r.right() - 36.0f, r.y + 14.0f, 22.0f, 28.0f}.contains(pt.x, pt.y))
+    {
+      state_.open_overlay = OverlayKind::None;
+      refresh_state();
+      repaint();
+      return;
+    }
+    const RectF src_cap{r.x + 230.0f, r.y + 14.0f, 236.0f, 28.0f};
+    if (RectF{src_cap.x + 2.0f, src_cap.y + 2.0f, 116.0f, 24.0f}.contains(pt.x, pt.y))
+    {
+      state_.library_tab = state_.t3k_ir_only ? AssetKind::Ir : AssetKind::Nam;
+      state_.library_search_focused = false;
+      state_.open_overlay = OverlayKind::Library;
+      refresh_state();
+      repaint();
+      return;
+    }
+
+    if (state_.t3k_signed_in)
+    {
+      if (RectF{r.right() - 114.0f, r.y + 14.0f, 72.0f, 28.0f}.contains(pt.x, pt.y))
+      {
+        processor_.t3k().sign_out();
+        state_.t3k_status = "Signed out";
+        refresh_state();
+        repaint();
+        return;
+      }
+    }
+    else
+    {
+      if (RectF{r.right() - 124.0f, r.y + 14.0f, 82.0f, 28.0f}.contains(pt.x, pt.y))
+      {
+        state_.t3k_status = "Opening browser for TONE3000 Sign-In...";
+        juce::Component::SafePointer<NamEvoAudioProcessorEditor> safe_this(this);
+        processor_.t3k().start_oauth_login([safe_this](bool ok, const juce::String& msg)
+        {
+          juce::MessageManager::callAsync([safe_this, ok, msg]
+          {
+            if (auto* ed = safe_this.getComponent())
+            {
+              ed->state_.t3k_status = msg;
+              if (ok)
+              {
+                ed->state_.t3k_show_auth_panel = false;
+                ed->trigger_t3k_search(1);
+              }
+              ed->refresh_state();
+              ed->repaint();
+            }
+          });
+        });
+        repaint();
+        return;
+      }
+    }
+
+    if (state_.t3k_show_auth_panel)
+    {
+      const RectF card{r.cx() - 250.0f, r.y + 112.0f, 500.0f, 268.0f};
+      const RectF key_box{card.x + 28.0f, card.y + 104.0f, card.w - 56.0f, 34.0f};
+      if (key_box.contains(pt.x, pt.y))
+      {
+        state_.t3k_key_editing = true;
+        grabKeyboardFocus();
+        repaint();
+        return;
+      }
+      if (RectF{card.cx() - 150.0f, card.y + 158.0f, 142.0f, 34.0f}.contains(pt.x, pt.y))
+      {
+        processor_.t3k().set_client_id(state_.t3k_key_input);
+        state_.t3k_key_editing = false;
+        if (processor_.t3k().has_client_id())
+        {
+          state_.t3k_status = "Opening browser for TONE3000 Sign-In...";
+          juce::Component::SafePointer<NamEvoAudioProcessorEditor> safe_this(this);
+          processor_.t3k().start_oauth_login([safe_this](bool ok, const juce::String& msg)
+          {
+            juce::MessageManager::callAsync([safe_this, ok, msg]
+            {
+              if (auto* ed = safe_this.getComponent())
+              {
+                ed->state_.t3k_status = msg;
+                if (ok)
+                {
+                  ed->state_.t3k_show_auth_panel = false;
+                  ed->trigger_t3k_search(1);
+                }
+                ed->refresh_state();
+                ed->repaint();
+              }
+            });
+          });
+        }
+        else
+        {
+          state_.t3k_status = "Please paste a valid t3k_pub_... key.";
+        }
+        repaint();
+        return;
+      }
+      if (RectF{card.cx() + 8.0f, card.y + 158.0f, 142.0f, 34.0f}.contains(pt.x, pt.y))
+      {
+        state_.t3k_show_auth_panel = false;
+        state_.t3k_key_editing = false;
+        trigger_t3k_search(1);
+        return;
+      }
+      return;
+    }
+
+    // Search bar
+    const RectF srch{r.x + 16.0f, r.y + 54.0f, r.w - 116.0f, 34.0f};
+    if (srch.contains(pt.x, pt.y))
+    {
+      if (state_.t3k_search.isNotEmpty() && RectF{srch.right() - 28.0f, srch.y + 4.0f, 24.0f, 26.0f}.contains(pt.x, pt.y))
+      {
+        state_.t3k_search = {};
+        trigger_t3k_search(1);
+      }
+      state_.t3k_search_focused = true;
+      t3k_caret_reset_ms_ = juce::Time::getMillisecondCounter();
+      state_.t3k_caret_visible = true;
+      grabKeyboardFocus();
+      repaint();
+      return;
+    }
+    if (RectF{srch.right() + 8.0f, srch.y, 76.0f, 34.0f}.contains(pt.x, pt.y))
+    {
+      state_.t3k_selected_tone_id = -1;
+      trigger_t3k_search(1);
+      return;
+    }
+
+    // Sort & Gear filter pills
+    const float fy = r.y + 96.0f;
+    const RectF sort_cap{r.x + 16.0f, fy, 226.0f, 28.0f};
+    if (RectF{sort_cap.x + 2.0f, sort_cap.y + 2.0f, 78.0f, 24.0f}.contains(pt.x, pt.y))
+    {
+      state_.t3k_sort = T3kSort::Trending; state_.t3k_selected_tone_id = -1; trigger_t3k_search(1); return;
+    }
+    if (RectF{sort_cap.x + 80.0f, sort_cap.y + 2.0f, 64.0f, 24.0f}.contains(pt.x, pt.y))
+    {
+      state_.t3k_sort = T3kSort::Latest; state_.t3k_selected_tone_id = -1; trigger_t3k_search(1); return;
+    }
+    if (RectF{sort_cap.x + 144.0f, sort_cap.y + 2.0f, 80.0f, 24.0f}.contains(pt.x, pt.y))
+    {
+      state_.t3k_sort = T3kSort::Favorites; state_.t3k_selected_tone_id = -1; trigger_t3k_search(1); return;
+    }
+
+    if (!state_.t3k_ir_only)
+    {
+      const RectF gear_cap{sort_cap.right() + 12.0f, fy, 434.0f, 28.0f};
+      const float gws[6] = {46.0f, 86.0f, 84.0f, 72.0f, 62.0f, 80.0f};
+      float gx = gear_cap.x + 2.0f;
+      for (int i = 0; i < 6; ++i)
+      {
+        if (RectF{gx, gear_cap.y + 2.0f, gws[i], 24.0f}.contains(pt.x, pt.y))
+        {
+          const auto chosen = static_cast<T3kGearFilter>(i);
+          state_.t3k_gear = (state_.t3k_gear == chosen && i != 0) ? T3kGearFilter::All : chosen;
+          state_.t3k_selected_tone_id = -1;
+          trigger_t3k_search(1);
+          return;
+        }
+        gx += gws[i];
+      }
+    }
+
+    const float content_y = r.y + 136.0f;
+    const float footer_y = r.bottom() - 36.0f;
+
+    if (state_.t3k_selected_tone_id > 0)
+    {
+      if (RectF{r.x + 16.0f, content_y, 130.0f, 28.0f}.contains(pt.x, pt.y))
+      {
+        state_.t3k_selected_tone_id = -1;
+        state_.t3k_models.clear();
+        repaint();
+        return;
+      }
+      const float list_y = content_y + 38.0f;
+      const float row_h = 40.0f;
+      const int max_rows = std::max(1, static_cast<int>((footer_y - list_y - 8.0f) / row_h));
+      for (int i = 0; i < max_rows; ++i)
+      {
+        const int idx = state_.t3k_models_scroll + i;
+        if (idx >= static_cast<int>(state_.t3k_models.size())) break;
+        const RectF row{r.x + 16.0f, list_y + static_cast<float>(i) * row_h, r.w - 32.0f, row_h - 6.0f};
+        if (row.contains(pt.x, pt.y))
+        {
+          load_t3k_model(state_.t3k_models[static_cast<std::size_t>(idx)]);
+          return;
+        }
+      }
+      return;
+    }
+
+    // 2-col x 3-row visual cards
+    const float gap = 12.0f;
+    const float cw = (r.w - 32.0f - gap) * 0.5f;
+    const float ch = 116.0f;
+    for (int i = 0; i < std::min(6, static_cast<int>(state_.t3k_tones.size())); ++i)
+    {
+      const int col_i = i % 2;
+      const int row_i = i / 2;
+      const RectF card{r.x + 16.0f + static_cast<float>(col_i) * (cw + gap),
+                       content_y + static_cast<float>(row_i) * (ch + 10.0f), cw, ch};
+      if (card.contains(pt.x, pt.y))
+      {
+        open_t3k_tone(state_.t3k_tones[static_cast<std::size_t>(i)]);
+        return;
+      }
+    }
+
+    // Pagination
+    if (RectF{r.right() - 178.0f, footer_y, 28.0f, 26.0f}.contains(pt.x, pt.y) && state_.t3k_page > 1)
+    {
+      trigger_t3k_search(state_.t3k_page - 1);
+      return;
+    }
+    if (RectF{r.right() - 44.0f, footer_y, 28.0f, 26.0f}.contains(pt.x, pt.y) && state_.t3k_page < state_.t3k_total_pages)
+    {
+      trigger_t3k_search(state_.t3k_page + 1);
+      return;
     }
     return;
   }
@@ -1252,13 +1603,6 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
   {
     toggle_bool_param(processor_.apvts(), "output_mute");
     processor_.mark_preset_dirty();
-    refresh_state();
-    repaint();
-    return;
-  }
-  if (Layout::libraryPillRect().contains(pt.x, pt.y))
-  {
-    state_.open_overlay = (state_.open_overlay == OverlayKind::Library) ? OverlayKind::None : OverlayKind::Library;
     refresh_state();
     repaint();
     return;
@@ -1493,7 +1837,7 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
     }
   }
 
-  // 4. Inspector pills & knobs.
+  // 4. Inspector pills, Active Model Card & knobs.
   for (const auto& pill : state_.inspector_pills)
   {
     if (pill.rect.contains(pt.x, pt.y))
@@ -1501,6 +1845,28 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
       handle_pill_click(pill.id);
       refresh_state();
       repaint();
+      return;
+    }
+  }
+
+  if (state_.inspector_asset_card_visible)
+  {
+    const auto hdr = Layout::inspectorHeaderRect();
+    if (RectF{hdr.x, hdr.y + 44.0f, hdr.w, 120.0f}.contains(pt.x, pt.y))
+    {
+      if (state_.inspector_asset_is_t3k)
+      {
+        open_t3k_browser();
+      }
+      else
+      {
+        state_.library_tab = state_.inspector_asset_is_ir ? AssetKind::Ir : AssetKind::Nam;
+        state_.library_search_focused = false;
+        state_.open_overlay = OverlayKind::Library;
+        grabKeyboardFocus();
+        refresh_state();
+        repaint();
+      }
       return;
     }
   }
@@ -1685,7 +2051,15 @@ void NamEvoAudioProcessorEditor::mouseWheelMove(const juce::MouseEvent& e, const
   const auto pt = to_design(e.position);
   if (state_.open_overlay == OverlayKind::Library)
   {
-    if (Layout::librarySheetRect().contains(pt.x, pt.y))
+    const auto r = Layout::librarySheetRect();
+    const RectF left_pane{r.x + 16.0f, r.y + 54.0f, 296.0f, r.h - 70.0f};
+    if (left_pane.contains(pt.x, pt.y))
+    {
+      const int max_fscroll = std::max(0, static_cast<int>(state_.library_folders.size()) - 12);
+      state_.library_folder_scroll = std::clamp(state_.library_folder_scroll - (wheel.deltaY > 0.0f ? 2 : -2), 0, max_fscroll);
+      repaint();
+    }
+    else if (r.contains(pt.x, pt.y))
     {
       const int max_scroll = std::max(0, static_cast<int>(state_.library_rows.size()) - 10);
       state_.library_scroll = std::clamp(state_.library_scroll - (wheel.deltaY > 0.0f ? 2 : -2), 0, max_scroll);
@@ -1705,6 +2079,102 @@ void NamEvoAudioProcessorEditor::mouseWheelMove(const juce::MouseEvent& e, const
 
 bool NamEvoAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
 {
+  if (state_.open_overlay == OverlayKind::Tone3000)
+  {
+    if (key == juce::KeyPress::escapeKey)
+    {
+      if (state_.t3k_show_auth_panel)
+      {
+        state_.t3k_show_auth_panel = false;
+        state_.t3k_key_editing = false;
+      }
+      else if (state_.t3k_selected_tone_id > 0)
+      {
+        state_.t3k_selected_tone_id = -1;
+        state_.t3k_models.clear();
+      }
+      else
+      {
+        state_.open_overlay = OverlayKind::None;
+      }
+      repaint();
+      return true;
+    }
+
+    if (state_.t3k_show_auth_panel && state_.t3k_key_editing)
+    {
+      if (key == juce::KeyPress('v', juce::ModifierKeys::commandModifier, 0))
+      {
+        state_.t3k_key_input = juce::SystemClipboard::getTextFromClipboard().trim();
+        repaint();
+        return true;
+      }
+      if (key == juce::KeyPress::backspaceKey)
+      {
+        state_.t3k_key_input = state_.t3k_key_input.dropLastCharacters(1);
+        repaint();
+        return true;
+      }
+      if (key == juce::KeyPress::returnKey)
+      {
+        processor_.t3k().set_client_id(state_.t3k_key_input);
+        state_.t3k_key_editing = false;
+        repaint();
+        return true;
+      }
+      const auto ch = key.getTextCharacter();
+      if (ch >= 32 && ch < 127 && state_.t3k_key_input.length() < 96)
+      {
+        state_.t3k_key_input += juce::String::charToString(ch);
+        repaint();
+      }
+      return true;
+    }
+
+    if (key == juce::KeyPress('v', juce::ModifierKeys::commandModifier, 0))
+    {
+      const auto clip = juce::SystemClipboard::getTextFromClipboard().trim();
+      if (clip.isNotEmpty())
+      {
+        state_.t3k_search = (state_.t3k_search + clip).substring(0, 64);
+        state_.t3k_search_focused = true;
+        t3k_caret_reset_ms_ = juce::Time::getMillisecondCounter();
+        state_.t3k_caret_visible = true;
+        repaint();
+      }
+      return true;
+    }
+    if (key == juce::KeyPress::returnKey)
+    {
+      state_.t3k_selected_tone_id = -1;
+      trigger_t3k_search(1);
+      return true;
+    }
+    if (key == juce::KeyPress::backspaceKey)
+    {
+      state_.t3k_search_focused = true;
+      t3k_caret_reset_ms_ = juce::Time::getMillisecondCounter();
+      state_.t3k_caret_visible = true;
+      if (state_.t3k_search.isNotEmpty())
+      {
+        state_.t3k_search = state_.t3k_search.dropLastCharacters(1);
+        repaint();
+      }
+      return true;
+    }
+    const auto ch = key.getTextCharacter();
+    if (ch >= 32 && ch < 127 && state_.t3k_search.length() < 64)
+    {
+      state_.t3k_search += juce::String::charToString(ch);
+      state_.t3k_search_focused = true;
+      t3k_caret_reset_ms_ = juce::Time::getMillisecondCounter();
+      state_.t3k_caret_visible = true;
+      repaint();
+      return true;
+    }
+    return false;
+  }
+
   if (state_.open_overlay == OverlayKind::Templates)
   {
     if (key == juce::KeyPress::escapeKey)
@@ -1848,21 +2318,30 @@ void NamEvoAudioProcessorEditor::handle_pill_click(const juce::String& id)
   else if (id == "slot_remove")
   {
     set_param_plain(ap, pid("en"), 0.0f);
+    processor_.clear_slot_asset(p, s);
   }
   else if (id == "slot_bypass")
   {
     const int k = static_cast<int>(std::lround(get_param_val(ap, pid("kind"))));
     toggle_bool_param(ap, pid(k == 1 ? "ir_byp" : (k == 2 ? "gate_byp" : "nam_byp")));
   }
-  else if (id == "slot_browse")
+  else if (id == "slot_browse" || id == "slot_browse_local")
   {
     const int k = static_cast<int>(std::lround(get_param_val(ap, pid("kind"))));
     state_.library_tab = (k == 1) ? AssetKind::Ir : AssetKind::Nam;
+    state_.library_search_focused = false;
     state_.open_overlay = OverlayKind::Library;
+    grabKeyboardFocus();
+  }
+  else if (id == "slot_browse_t3k")
+  {
+    open_t3k_browser();
   }
   else if (id == "slot_prev") { step_slot_asset(p, s, -1); }
   else if (id == "slot_next") { step_slot_asset(p, s, +1); }
   else if (id == "nam_tight") { toggle_bool_param(ap, pid("nam_tight_on")); }
+  else if (id == "nam_mute") { toggle_bool_param(ap, pid("nam_mute")); }
+  else if (id == "ir_mute") { toggle_bool_param(ap, pid("ir_mute")); }
   else if (id == "nam_eq_pos") { toggle_bool_param(ap, pid("nam_eq_pos")); }
   else if (id == "nam_eq_pre") { set_param_plain(ap, pid("nam_eq_pos"), 0.0f); }
   else if (id == "nam_eq_post") { set_param_plain(ap, pid("nam_eq_pos"), 1.0f); }
@@ -1960,6 +2439,42 @@ void NamEvoAudioProcessorEditor::step_slot_asset(int path, int slot, int delta)
   const bool is_ir = (k == 1);
   const auto ak = is_ir ? AssetKind::Ir : AssetKind::Nam;
   const auto cur = processor_.slot_asset_path(path, slot);
+
+  // If the currently loaded capture is from TONE3000, step through captures in that T3K pack (never jump to local!).
+  if (cur.isNotEmpty())
+  {
+    const juce::File f(cur);
+    if (f.isAChildOf(T3kClient::cache_root_dir()))
+    {
+      const auto dir_name = f.getParentDirectory().getFileName();
+      if (dir_name.startsWithIgnoreCase("tone_"))
+      {
+        const int tone_id = dir_name.substring(5).getIntValue();
+        const auto pack = processor_.t3k().cached_pack_models(tone_id);
+        if (pack.size() > 1)
+        {
+          int cur_idx = 0;
+          for (std::size_t i = 0; i < pack.size(); ++i)
+          {
+            const auto expected = T3kClient::cached_model_file(tone_id, pack[i].name, pack[i].file_ext).getFullPathName();
+            if (expected.equalsIgnoreCase(cur))
+            {
+              cur_idx = static_cast<int>(i);
+              break;
+            }
+          }
+          const int n = static_cast<int>(pack.size());
+          const int next_idx = (cur_idx + delta + n) % n;
+          state_.selected_path = path;
+          state_.selected_slot = slot;
+          state_.t3k_ir_only = is_ir;
+          load_t3k_model(pack[static_cast<std::size_t>(next_idx)]);
+        }
+      }
+      return;
+    }
+  }
+
   auto next = processor_.library().step_neighbor(ak, cur, delta);
 
   // Fallback: if the loaded file is a one-off file outside synced library folders, step among siblings in its folder!
@@ -2348,5 +2863,189 @@ void NamEvoAudioProcessorEditor::open_preset_import_picker()
           }
         }
       });
+}
+
+void NamEvoAudioProcessorEditor::open_t3k_browser()
+{
+  state_.open_overlay = OverlayKind::Tone3000;
+  state_.t3k_selected_tone_id = -1;
+  state_.t3k_models.clear();
+  state_.t3k_show_auth_panel = false;
+  state_.t3k_key_editing = false;
+
+  // Match the currently selected block type (NAM A2 vs IR).
+  if (state_.selected_target == InspectorTarget::Slot)
+  {
+    const auto& card = state_.slots[static_cast<std::size_t>(state_.selected_path)][static_cast<std::size_t>(state_.selected_slot)];
+    if (card.enabled && card.kind == core::BlockKind::Ir)
+      state_.t3k_ir_only = true;
+    else if (card.enabled && card.kind == core::BlockKind::Nam)
+      state_.t3k_ir_only = false;
+  }
+
+  grabKeyboardFocus();
+  refresh_state();
+  if (state_.t3k_tones.empty())
+    trigger_t3k_search(1);
+  else
+    repaint();
+}
+
+void NamEvoAudioProcessorEditor::trigger_t3k_search(int page)
+{
+  state_.t3k_page = std::max(1, page);
+  state_.t3k_loading = true;
+  state_.t3k_status = {};
+  repaint();
+
+  T3kQuery q;
+  q.search = state_.t3k_search;
+  q.sort = state_.t3k_sort;
+  q.gear = state_.t3k_gear;
+  q.ir_only = state_.t3k_ir_only;
+  q.page = state_.t3k_page;
+  q.page_size = 6;
+
+  juce::Component::SafePointer<NamEvoAudioProcessorEditor> safe_this(this);
+  processor_.t3k().search_tones_async(q, [safe_this](T3kSearchResult res)
+  {
+    juce::MessageManager::callAsync([safe_this, res = std::move(res)]() mutable
+    {
+      auto* ed = safe_this.getComponent();
+      if (!ed) return;
+      ed->state_.t3k_loading = false;
+      if (!res.ok)
+      {
+        ed->state_.t3k_status = res.error;
+        ed->repaint();
+        return;
+      }
+      ed->state_.t3k_page = res.page;
+      ed->state_.t3k_total_pages = res.total_pages;
+      ed->state_.t3k_tones = std::move(res.tones);
+      ed->state_.t3k_status = {};
+
+      // Pull any cached thumbnails and asynchronously fetch missing ones.
+      for (const auto& card : ed->state_.t3k_tones)
+      {
+        const auto cached = ed->processor_.t3k().get_cached_thumbnail(card.id);
+        if (cached.isValid())
+        {
+          ed->state_.t3k_thumbs[card.id] = cached;
+        }
+        else if (card.thumbnail_url.isNotEmpty())
+        {
+          const int tid = card.id;
+          ed->processor_.t3k().request_thumbnail_async(tid, card.thumbnail_url, [safe_this, tid]
+          {
+            juce::MessageManager::callAsync([safe_this, tid]
+            {
+              if (auto* e2 = safe_this.getComponent())
+              {
+                const auto img = e2->processor_.t3k().get_cached_thumbnail(tid);
+                if (img.isValid())
+                {
+                  e2->state_.t3k_thumbs[tid] = img;
+                  e2->repaint();
+                }
+              }
+            });
+          });
+        }
+      }
+      ed->repaint();
+    });
+  });
+}
+
+void NamEvoAudioProcessorEditor::open_t3k_tone(const T3kToneCard& card)
+{
+  processor_.t3k().save_pack_meta(card.id, card.title, card.creator, card.gear_label);
+  state_.t3k_loading = true;
+  state_.t3k_status = "Fetching captures for \"" + card.title + "\"...";
+  repaint();
+
+  const int tid = card.id;
+  const juce::String title = card.title;
+  juce::Component::SafePointer<NamEvoAudioProcessorEditor> safe_this(this);
+  processor_.t3k().fetch_models_async(tid, state_.t3k_ir_only, [safe_this, tid, title](T3kModelsResult res)
+  {
+    juce::MessageManager::callAsync([safe_this, tid, title, res = std::move(res)]() mutable
+    {
+      auto* ed = safe_this.getComponent();
+      if (!ed) return;
+      ed->state_.t3k_loading = false;
+      if (!res.ok || res.models.empty())
+      {
+        ed->state_.t3k_status = res.error.isNotEmpty() ? res.error : "No compatible A2 captures found in this tone.";
+        ed->repaint();
+        return;
+      }
+      if (res.models.size() == 1)
+      {
+        ed->load_t3k_model(res.models[0]);
+        return;
+      }
+      ed->state_.t3k_selected_tone_id = tid;
+      ed->state_.t3k_selected_tone_title = title;
+      ed->state_.t3k_models = std::move(res.models);
+      ed->state_.t3k_models_scroll = 0;
+      ed->state_.t3k_status = {};
+      ed->repaint();
+    });
+  });
+}
+
+void NamEvoAudioProcessorEditor::load_t3k_model(const T3kModelItem& model)
+{
+  state_.t3k_loading = true;
+  state_.t3k_status = model.cached_locally ? ("Loading \"" + model.name + "\"...") : ("Downloading \"" + model.name + "\"...");
+  repaint();
+
+  const bool is_ir = state_.t3k_ir_only || model.file_ext.equalsIgnoreCase(".wav");
+  const juce::String mname = model.name;
+  juce::Component::SafePointer<NamEvoAudioProcessorEditor> safe_this(this);
+  processor_.t3k().download_model_async(model, [safe_this, is_ir, mname](bool ok, const juce::File& local_file, const juce::String& err)
+  {
+    juce::MessageManager::callAsync([safe_this, is_ir, mname, ok, local_file, err]
+    {
+      auto* ed = safe_this.getComponent();
+      if (!ed) return;
+      ed->state_.t3k_loading = false;
+      if (!ok || !local_file.existsAsFile())
+      {
+        ed->state_.t3k_status = err.isNotEmpty() ? err : "Download failed (sign in to TONE3000 if required).";
+        ed->repaint();
+        return;
+      }
+
+      const int p = ed->state_.selected_path;
+      const int s = ed->state_.selected_slot;
+      const int slot_kind = static_cast<int>(std::lround(get_param_val(ed->processor_.apvts(), NamEvoAudioProcessor::slot_param_id(p, s, "kind"))));
+      const bool file_is_wav = local_file.hasFileExtension(".wav");
+      const bool file_is_nam = local_file.hasFileExtension(".nam");
+      if ((slot_kind == 1 && !file_is_wav) || (slot_kind == 0 && !file_is_nam))
+      {
+        ed->state_.t3k_status = (slot_kind == 1) ? "Incompatible file: IR blocks only accept .wav IRs."
+                                                 : "Incompatible file: NAM blocks only accept .nam models.";
+        ed->repaint();
+        return;
+      }
+
+      set_param_plain(ed->processor_.apvts(), NamEvoAudioProcessor::slot_param_id(p, s, "en"), 1.0f);
+      if (is_ir)
+        ed->processor_.load_ir_async(p, s, local_file.getFullPathName());
+      else
+        ed->processor_.load_nam_async(p, s, local_file.getFullPathName());
+
+      ed->processor_.mark_preset_dirty();
+      ed->state_.selected_target = InspectorTarget::Slot;
+      ed->state_.t3k_status = "Loaded \"" + mname + "\"";
+      for (auto& m : ed->state_.t3k_models)
+        if (m.name == mname) m.cached_locally = true;
+      ed->refresh_state();
+      ed->repaint();
+    });
+  });
 }
 } // namespace namevo::plugin

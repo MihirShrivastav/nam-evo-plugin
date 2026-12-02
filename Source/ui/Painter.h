@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,7 @@
 #include "core/Tuner.h"
 #include "core/Types.h"
 #include "plugin/AssetLibrary.h"
+#include "plugin/T3kClient.h"
 #include "ui/Layout.h"
 #include "ui/Palette.h"
 
@@ -60,7 +62,9 @@ enum class PillIcon
   Cpu,
   SpeakerOn,
   SpeakerMuted,
-  Save
+  Save,
+  Monitor,
+  T3kLogo
 };
 
 enum class PillStyle
@@ -115,6 +119,17 @@ struct LibraryRow
   juce::String name;
   juce::String full_path;
   juce::String meta;
+};
+
+struct LibraryFolderRow
+{
+  juce::String name;
+  juce::String full_path;
+  int depth = 0;
+  int file_count = 0;
+  bool is_root = false;
+  bool is_selected = false;
+  bool has_active_child = false;
 };
 
 enum class PresetInlineMode
@@ -178,8 +193,35 @@ struct EditorViewState
   std::vector<juce::String> library_breadcrumbs;
   juce::String library_count_text;
   std::vector<juce::String> library_roots;
+  std::vector<LibraryFolderRow> library_folders;
+  int library_folder_scroll = 0;
   std::vector<LibraryRow> library_rows;
   int library_scroll = 0;
+
+  // TONE3000 full-canvas visual browser state.
+  bool t3k_signed_in = false;
+  bool t3k_signing_in = false;
+  bool t3k_has_client_id = false;
+  bool t3k_show_auth_panel = false;
+  bool t3k_key_editing = false;
+  juce::String t3k_username;
+  juce::String t3k_key_input;
+  juce::String t3k_search;
+  bool t3k_search_focused = false;
+  bool t3k_caret_visible = true;
+  bool t3k_ir_only = false;
+  plugin::T3kSort t3k_sort = plugin::T3kSort::Trending;
+  plugin::T3kGearFilter t3k_gear = plugin::T3kGearFilter::All;
+  int t3k_page = 1;
+  int t3k_total_pages = 1;
+  bool t3k_loading = false;
+  juce::String t3k_status;
+  std::vector<plugin::T3kToneCard> t3k_tones;
+  std::map<int, juce::Image> t3k_thumbs;
+  int t3k_selected_tone_id = -1;
+  juce::String t3k_selected_tone_title;
+  std::vector<plugin::T3kModelItem> t3k_models;
+  int t3k_models_scroll = 0;
 
   // Live telemetry snapshots.
   core::MeterSnapshot in_meter{};
@@ -200,6 +242,14 @@ struct EditorViewState
   // Current Inspector dynamic controls.
   juce::String inspector_title;
   juce::String inspector_subtitle;
+  bool inspector_asset_card_visible = false;
+  bool inspector_asset_has_file = false;
+  bool inspector_asset_is_t3k = false;
+  bool inspector_asset_is_ir = false;
+  juce::String inspector_asset_name;
+  juce::String inspector_asset_sub;
+  juce::String inspector_asset_creator;
+  juce::String inspector_asset_gear;
   std::vector<GroupBoxView> inspector_groups;
   std::vector<CapsuleBgView> inspector_capsules;
   std::vector<PillView> inspector_pills;

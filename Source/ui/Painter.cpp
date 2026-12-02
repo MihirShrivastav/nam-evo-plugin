@@ -16,6 +16,13 @@ float db_to_meter01(float db) noexcept
 {
   return std::clamp((db + 60.0f) / 60.0f, 0.0f, 1.0f);
 }
+
+// Crisp single-line text without JUCE's 0.7x horizontal glyph squishing.
+void draw_crisp_text(juce::Graphics& g, const juce::String& text,
+                     juce::Rectangle<float> r, juce::Justification just)
+{
+  g.drawFittedText(text, r.toNearestInt(), just, 1, 1.0f);
+}
 } // namespace
 
 Fonts Fonts::load()
@@ -234,6 +241,26 @@ void Painter::draw_glyph(juce::Graphics& g, PillIcon icon, float cx, float cy, u
     g.drawRect(cx - 3.0f, cy - 5.5f, 5.5f, 3.6f, 1.25f);
     g.drawRect(cx - 3.2f, cy + 1.0f, 6.4f, 4.5f, 1.25f);
   }
+  else if (icon == PillIcon::Monitor)
+  {
+    // Crisp PC Monitor icon: screen + neck + stand base.
+    g.drawRoundedRectangle(cx - 6.8f, cy - 5.6f, 13.6f, 8.8f, 1.6f, 1.45f);
+    g.drawLine(cx, cy + 3.2f, cx, cy + 5.8f, 1.5f);
+    g.drawLine(cx - 3.6f, cy + 5.8f, cx + 3.6f, cy + 5.8f, 1.5f);
+  }
+  else if (icon == PillIcon::T3kLogo)
+  {
+    static const juce::Image t3k_img =
+        juce::ImageCache::getFromMemory(NamEvoAssets::t3k_logo_png, NamEvoAssets::t3k_logo_pngSize);
+    if (t3k_img.isValid())
+    {
+      g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+      const float w = 24.0f;
+      const float h = w * (static_cast<float>(t3k_img.getHeight()) / std::max(1.0f, static_cast<float>(t3k_img.getWidth())));
+      g.drawImage(t3k_img, juce::Rectangle<float>(cx - w * 0.5f, cy - h * 0.5f, w, h),
+                  juce::RectanglePlacement::centred);
+    }
+  }
 }
 
 void Painter::paint_all(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st)
@@ -280,18 +307,35 @@ void Painter::draw_pill(juce::Graphics& g, const Fonts& fonts, const PillView& p
       g.fillRoundedRectangle(r, rad);
     }
     const uint32_t ink = p.active ? p.accent : (p.hovered ? palette::text : palette::textSub);
-    g.setColour(col(ink));
     const float fsz = (p.style == PillStyle::MiniSeg) ? palette::type::caption : palette::type::control;
-    g.setFont(fonts.sans(fsz, 600));
-    g.drawText(p.label, r.toNearestInt(), juce::Justification::centred, true);
+    const auto fnt = fonts.sans(fsz, 600);
+    g.setFont(fnt);
+    if (p.icon != PillIcon::None)
+    {
+      const float icon_w = (p.icon == PillIcon::T3kLogo) ? 24.0f : 14.0f;
+      const float gap = 6.0f;
+      const float lbl_w = juce::GlyphArrangement::getStringWidth(fnt, p.label);
+      const float total_w = icon_w + gap + lbl_w;
+      const float start_x = r.getCentreX() - total_w * 0.5f;
+      draw_glyph(g, p.icon, start_x + icon_w * 0.5f, r.getCentreY(), ink);
+      g.setColour(col(ink));
+      draw_crisp_text(g, p.label, {start_x + icon_w + gap, r.getY(), lbl_w + 4.0f, r.getHeight()}, juce::Justification::centredLeft);
+    }
+    else
+    {
+      g.setColour(col(ink));
+      draw_crisp_text(g, p.label, r, juce::Justification::centred);
+    }
     return;
   }
 
   // Block Power buttons keep vivid solid fill so ON/OFF is unmistakable; all other pills use Style C dark cap + accent ink.
+  const bool on_card_mute = (p.id == "nam_mute" || p.id == "ir_mute");
+  const uint32_t idle_bg = on_card_mute ? 0xFF252525 : palette::card;
   const uint32_t bg = is_power_btn
                           ? (p.active ? p.accent : (p.hovered ? palette::cardHover : palette::card))
                           : (p.active ? (p.hovered ? palette::cardHover : palette::capActive)
-                                      : (p.hovered ? palette::cardHover : palette::card));
+                                      : (p.hovered ? palette::cardHover : idle_bg));
   g.setColour(col(bg));
   g.fillRoundedRectangle(r, 8.0f);
   if (p.border_colour != 0)
@@ -315,14 +359,13 @@ void Painter::draw_pill(juce::Graphics& g, const Fonts& fonts, const PillView& p
     draw_glyph(g, p.icon, p.rect.x + 15.0f, p.rect.cy(), ink);
     g.setColour(col(ink));
     g.setFont(mono ? fonts.mono(palette::type::control, true) : fonts.sans(palette::type::control, p.active ? 600 : 500));
-    g.drawText(p.label, juce::Rectangle<float>(p.rect.x + 28.0f, p.rect.y, p.rect.w - 32.0f, p.rect.h).toNearestInt(),
-               juce::Justification::centredLeft, true);
+    draw_crisp_text(g, p.label, {p.rect.x + 28.0f, p.rect.y, p.rect.w - 32.0f, p.rect.h}, juce::Justification::centredLeft);
     return;
   }
 
   g.setColour(col(ink));
   g.setFont(mono ? fonts.mono(palette::type::control, true) : fonts.sans(palette::type::control, p.active ? 600 : 500));
-  g.drawText(p.label, r.toNearestInt(), juce::Justification::centred, true);
+  draw_crisp_text(g, p.label, r, juce::Justification::centred);
 }
 
 void Painter::draw_knob(juce::Graphics& g, const Fonts& fonts, const KnobView& k)
@@ -332,12 +375,14 @@ void Painter::draw_knob(juce::Graphics& g, const Fonts& fonts, const KnobView& k
   {
     g.setColour(col(palette::card));
     g.fillRoundedRectangle(to_juce(r), 12.0f);
+    g.setColour(col(0xFF242424));
+    g.drawRoundedRectangle(to_juce(r), 12.0f, 1.0f);
   }
 
   const float alpha = k.disabled ? 0.30f : 1.0f;
   const float cx = r.cx();
-  const float cy = r.y + 48.0f;
-  const float radius = 21.0f;
+  const float cy = r.y + 66.0f;
+  const float radius = 22.0f;
 
   constexpr float kStartAngle = -2.3561945f;
   constexpr float kEndAngle   =  2.3561945f;
@@ -373,18 +418,14 @@ void Painter::draw_knob(juce::Graphics& g, const Fonts& fonts, const KnobView& k
   g.setColour(col(palette::text).withAlpha(alpha));
   g.drawLine(px0, py0, px1, py1, 1.8f);
 
-  // Hierarchical 5-step typography: Value (14.5 px SemiBold) + Label (13.0 px Medium).
+  // Hierarchical 5-step typography: Value (16.0 px SemiBold) + Label (14.5 px Medium).
   g.setColour(col(palette::text).withAlpha(alpha));
   g.setFont(fonts.sans(palette::type::value, 600));
-  g.drawText(k.value_text,
-             juce::Rectangle<float>(r.x + 3.0f, r.bottom() - 43.0f, r.w - 6.0f, 19.0f).toNearestInt(),
-             juce::Justification::centred, true);
+  draw_crisp_text(g, k.value_text, {r.x + 2.0f, r.bottom() - 50.0f, r.w - 4.0f, 20.0f}, juce::Justification::centred);
 
   g.setColour(col(palette::textSub).withAlpha(alpha));
   g.setFont(fonts.sans(palette::type::control, 500));
-  g.drawText(k.label,
-             juce::Rectangle<float>(r.x + 3.0f, r.bottom() - 22.0f, r.w - 6.0f, 17.0f).toNearestInt(),
-             juce::Justification::centred, true);
+  draw_crisp_text(g, k.label, {r.x + 2.0f, r.bottom() - 26.0f, r.w - 4.0f, 18.0f}, juce::Justification::centred);
 }
 
 void Painter::draw_h_meter(juce::Graphics& g, const Fonts& fonts, const RectF& r,
@@ -430,9 +471,12 @@ void Painter::draw_correlation_bar(juce::Graphics& g, const RectF& r, float corr
 
 void Painter::paint_top_bar(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st)
 {
-  // Floating borderless top card.
-  g.setColour(col(palette::surface));
-  g.fillRoundedRectangle(to_juce(Layout::topCardRect()), 14.0f);
+  // Floating top card matching browser card style.
+  const auto top_r = Layout::topCardRect();
+  g.setColour(col(palette::overlayBg));
+  g.fillRoundedRectangle(to_juce(top_r), 14.0f);
+  g.setColour(col(0xFF262626));
+  g.drawRoundedRectangle(to_juce(top_r), 14.0f, 1.0f);
 
   // Brand wordmark.
   const auto br = Layout::brandRect();
@@ -484,9 +528,7 @@ void Painter::paint_top_bar(juce::Graphics& g, const Fonts& fonts, const EditorV
   draw_pill(g, fonts, {Layout::topMuteRect(), "top_mute", "", st.output_muted, palette::namRed,
                        st.hovered_id == "top_mute", st.output_muted ? PillIcon::SpeakerMuted : PillIcon::SpeakerOn});
 
-  // Right icon-only Library & Tuner buttons + compact LUFS & CPU pills.
-  draw_pill(g, fonts, {Layout::libraryPillRect(), "top_library", "",
-                       st.open_overlay == OverlayKind::Library, palette::white, st.hovered_id == "top_library", PillIcon::Folder});
+  // Right Tuner button + compact LUFS & CPU pills.
   draw_pill(g, fonts, {Layout::tunerPillRect(), "top_tuner", "",
                        st.open_overlay == OverlayKind::Tuner, palette::white, st.hovered_id == "top_tuner", PillIcon::Tuner});
 
@@ -506,9 +548,12 @@ void Painter::paint_top_bar(juce::Graphics& g, const Fonts& fonts, const EditorV
 
 void Painter::paint_signal_chain(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st)
 {
-  // Floating borderless center signal-chain card.
-  g.setColour(col(palette::surface));
-  g.fillRoundedRectangle(to_juce(Layout::chainCardRect()), 14.0f);
+  // Floating center signal-chain card matching browser card style.
+  const auto chain_r = Layout::chainCardRect();
+  g.setColour(col(palette::overlayBg));
+  g.fillRoundedRectangle(to_juce(chain_r), 14.0f);
+  g.setColour(col(0xFF262626));
+  g.drawRoundedRectangle(to_juce(chain_r), 14.0f, 1.0f);
 
   const bool stereo_in = st.stereo_input;
   const bool st_split_l = stereo_in && st.stereo_splits[0].enabled;
@@ -692,10 +737,8 @@ void Painter::paint_signal_chain(juce::Graphics& g, const Fonts& fonts, const Ed
       if (card.has_asset && !compact)
       {
         g.setColour(col(sel ? palette::text : palette::textSub));
-        g.setFont(fonts.sans(11.0f, 500));
-        g.drawText(card.title,
-                   juce::Rectangle<float>(r.x - 20.0f, r.bottom() + 7.0f, r.w + 40.0f, 15.0f).toNearestInt(),
-                   juce::Justification::centred, true);
+        g.setFont(fonts.sans(14.0f, 500));
+        draw_crisp_text(g, card.title, {r.cx() - 58.0f, r.bottom() + 8.0f, 116.0f, 20.0f}, juce::Justification::centred);
       }
     }
   }
@@ -830,27 +873,41 @@ void Painter::paint_signal_chain(juce::Graphics& g, const Fonts& fonts, const Ed
 
 void Painter::paint_inspector(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st)
 {
-  // Floating borderless bottom inspector card (zero separator lines!).
-  g.setColour(col(palette::surface));
-  g.fillRoundedRectangle(to_juce(Layout::inspectorCardRect()), 14.0f);
+  // Floating bottom control panel card matching browser card style.
+  const auto insp_r = Layout::inspectorCardRect();
+  g.setColour(col(palette::overlayBg));
+  g.fillRoundedRectangle(to_juce(insp_r), 14.0f);
+  g.setColour(col(0xFF262626));
+  g.drawRoundedRectangle(to_juce(insp_r), 14.0f, 1.0f);
 
   const auto hdr = Layout::inspectorHeaderRect();
   g.setColour(col(palette::text));
   g.setFont(fonts.sans(palette::type::title, 600));
-  g.drawText(st.inspector_title,
-             juce::Rectangle<float>(hdr.x, hdr.y + 18.0f, 160.0f, 28.0f).toNearestInt(),
-             juce::Justification::centredLeft, true);
+  if (st.inspector_title == "Add Block")
+  {
+    g.drawText(st.inspector_title,
+               juce::Rectangle<float>(insp_r.x, insp_r.y + 52.0f, insp_r.w, 28.0f).toNearestInt(),
+               juce::Justification::centred, true);
+  }
+  else
+  {
+    g.drawText(st.inspector_title,
+               juce::Rectangle<float>(hdr.x, hdr.y + 4.0f, 160.0f, 28.0f).toNearestInt(),
+               juce::Justification::centredLeft, true);
+  }
 
   // Unified group cards behind grouped knobs (Bass/Mid/Treble, Low/High Cut, Path A/B, 4-Band).
   for (const auto& gb : st.inspector_groups)
   {
     g.setColour(col(palette::card));
     g.fillRoundedRectangle(to_juce(gb.rect), 12.0f);
+    g.setColour(col(0xFF242424));
+    g.drawRoundedRectangle(to_juce(gb.rect), 12.0f, 1.0f);
     if (gb.tag.isNotEmpty())
     {
-      g.setColour(col(palette::textDim));
+      g.setColour(col(palette::textSub));
       g.setFont(fonts.sans(palette::type::caption, 600));
-      g.drawText(gb.tag, juce::Rectangle<float>(gb.rect.x + 12.0f, gb.rect.y + 5.0f, 160.0f, 16.0f).toNearestInt(),
+      g.drawText(gb.tag, juce::Rectangle<float>(gb.rect.x + 14.0f, gb.rect.y + 8.0f, 200.0f, 18.0f).toNearestInt(),
                  juce::Justification::centredLeft);
     }
   }
@@ -858,6 +915,152 @@ void Painter::paint_inspector(juce::Graphics& g, const Fonts& fonts, const Edito
   // Borderless tonal knob sub-cards on the right.
   for (const auto& k : st.inspector_knobs)
     draw_knob(g, fonts, k);
+
+  // Tactile Active Model / IR Card on the left panel (flush bottom with right knob cards).
+  if (st.inspector_asset_card_visible)
+  {
+    const RectF card{hdr.x, hdr.y + 44.0f, hdr.w, 120.0f};
+    const bool hov = (st.hovered_id == "slot_asset_card");
+    const uint32_t accent = st.inspector_asset_is_ir ? palette::irBlue : palette::namRed;
+    g.setColour(col(hov ? palette::cardHover : palette::card));
+    g.fillRoundedRectangle(to_juce(card), 12.0f);
+    g.setColour(hov ? col(accent).withAlpha(0.55f) : col(0xFF242424));
+    g.drawRoundedRectangle(to_juce(card), 12.0f, hov ? 1.2f : 1.0f);
+
+    // Top-left source badge (PC Monitor icon + Local, or T3K logo + TONE3000) + Model Type icon & text.
+    const float badge_y = card.y + 12.0f;
+    if (st.inspector_asset_has_file)
+    {
+      const bool is_t3k = st.inspector_asset_is_t3k;
+      const juce::String src_txt = is_t3k ? "TONE3000" : "Local";
+      const RectF bdg{card.x + 12.0f, badge_y, is_t3k ? 108.0f : 68.0f, 22.0f};
+      g.setColour(col(palette::well));
+      g.fillRoundedRectangle(to_juce(bdg), 6.0f);
+      draw_glyph(g, is_t3k ? PillIcon::T3kLogo : PillIcon::Monitor, bdg.x + (is_t3k ? 18.0f : 13.0f), bdg.cy(),
+                 is_t3k ? palette::white : palette::textSub);
+      g.setColour(col(is_t3k ? palette::text : palette::textSub));
+      g.setFont(fonts.sans(12.0f, 600));
+      draw_crisp_text(g, src_txt, {bdg.x + (is_t3k ? 34.0f : 25.0f), bdg.y, bdg.w - (is_t3k ? 38.0f : 28.0f), bdg.h},
+                      juce::Justification::centredLeft);
+
+      // Model / gear type icon + label right after the Local / TONE3000 badge.
+      if (st.inspector_asset_gear.isNotEmpty())
+      {
+        const float gx = bdg.right() + 7.0f;
+        const float max_gw = std::max(0.0f, (card.right() - 68.0f) - gx);
+        if (max_gw >= 42.0f)
+        {
+          const auto gfont = fonts.sans(11.5f, 600);
+          const float txt_w = std::min(max_gw - 24.0f, std::ceil(juce::GlyphArrangement::getStringWidth(gfont, st.inspector_asset_gear)) + 2.0f);
+          const RectF gbdg{gx, badge_y, txt_w + 24.0f, 22.0f};
+          g.setColour(col(palette::well));
+          g.fillRoundedRectangle(to_juce(gbdg), 6.0f);
+
+          // Crisp mini vector gear/model type icon
+          const float icx = gbdg.x + 10.5f;
+          const float icy = gbdg.cy();
+          const auto gl = st.inspector_asset_gear.toLowerCase();
+          g.setColour(col(accent));
+          if (gl.contains("ir") || st.inspector_asset_is_ir)
+          {
+            draw_ir_icon(g, icx, icy, accent, 0.36f);
+          }
+          else if (gl.contains("pedal"))
+          {
+            // Mini stompbox pedal outline + 2 knobs + footswitch
+            g.drawRoundedRectangle(icx - 4.2f, icy - 5.5f, 8.4f, 11.0f, 1.4f, 1.25f);
+            g.fillEllipse(icx - 2.4f, icy - 3.6f, 1.8f, 1.8f);
+            g.fillEllipse(icx + 0.6f, icy - 3.6f, 1.8f, 1.8f);
+            g.fillEllipse(icx - 1.2f, icy + 1.4f, 2.4f, 2.4f);
+          }
+          else if (gl.contains("cab") && !gl.contains("amp"))
+          {
+            // Mini 2x2 speaker cabinet
+            g.drawRoundedRectangle(icx - 5.2f, icy - 5.0f, 10.4f, 10.0f, 1.4f, 1.25f);
+            g.fillEllipse(icx - 3.0f, icy - 2.8f, 2.2f, 2.2f);
+            g.fillEllipse(icx + 0.8f, icy - 2.8f, 2.2f, 2.2f);
+            g.fillEllipse(icx - 3.0f, icy + 0.6f, 2.2f, 2.2f);
+            g.fillEllipse(icx + 0.8f, icy + 0.6f, 2.2f, 2.2f);
+          }
+          else if (gl.contains("amp"))
+          {
+            // Mini amp head / stack
+            g.drawRoundedRectangle(icx - 5.4f, icy - 4.8f, 10.8f, 9.6f, 1.4f, 1.25f);
+            g.drawLine(icx - 5.0f, icy - 1.2f, icx + 5.0f, icy - 1.2f, 1.1f);
+            g.fillEllipse(icx - 3.2f, icy - 3.5f, 1.6f, 1.6f);
+            g.fillEllipse(icx - 0.8f, icy - 3.5f, 1.6f, 1.6f);
+            g.fillEllipse(icx + 1.6f, icy - 3.5f, 1.6f, 1.6f);
+          }
+          else if (gl.contains("outboard"))
+          {
+            // Mini rack unit
+            g.drawRoundedRectangle(icx - 5.6f, icy - 3.6f, 11.2f, 7.2f, 1.3f, 1.25f);
+            g.fillEllipse(icx - 3.2f, icy - 1.0f, 2.0f, 2.0f);
+            g.fillEllipse(icx + 1.2f, icy - 1.0f, 2.0f, 2.0f);
+          }
+          else
+          {
+            draw_nam_icon(g, icx, icy, accent, 0.34f);
+          }
+
+          g.setColour(col(palette::textSub));
+          g.setFont(gfont);
+          draw_crisp_text(g, st.inspector_asset_gear, {gbdg.x + 20.0f, gbdg.y, txt_w, gbdg.h}, juce::Justification::centredLeft);
+        }
+      }
+    }
+    else
+    {
+      g.setColour(col(palette::textDim));
+      g.setFont(fonts.sans(12.0f, 600));
+      draw_crisp_text(g, st.inspector_asset_is_ir ? "NO IR LOADED" : "NO MODEL LOADED",
+                      {card.x + 14.0f, badge_y, 160.0f, 22.0f}, juce::Justification::centredLeft);
+    }
+
+    // Middle: Bold model/IR name + pack/folder & creator details.
+    if (st.inspector_asset_has_file)
+    {
+      const bool has_creator = st.inspector_asset_creator.isNotEmpty();
+      g.setColour(col(palette::text));
+      g.setFont(fonts.sans(palette::type::value, 600));
+      if (has_creator)
+      {
+        draw_crisp_text(g, st.inspector_asset_name,
+                        {card.x + 14.0f, card.y + 42.0f, card.w - 28.0f, 22.0f}, juce::Justification::centredLeft);
+        if (st.inspector_asset_sub.isNotEmpty())
+        {
+          g.setColour(col(palette::textSub));
+          g.setFont(fonts.sans(palette::type::caption, 500));
+          draw_crisp_text(g, st.inspector_asset_sub,
+                          {card.x + 14.0f, card.bottom() - 44.0f, card.w - 28.0f, 18.0f}, juce::Justification::centredLeft);
+        }
+        g.setColour(col(palette::textDim));
+        g.setFont(fonts.sans(palette::type::caption, 500));
+        draw_crisp_text(g, st.inspector_asset_creator,
+                        {card.x + 14.0f, card.bottom() - 24.0f, card.w - 28.0f, 18.0f}, juce::Justification::centredLeft);
+      }
+      else
+      {
+        g.drawFittedText(st.inspector_asset_name,
+                         juce::Rectangle<float>(card.x + 14.0f, card.y + 42.0f, card.w - 28.0f, 44.0f).toNearestInt(),
+                         juce::Justification::topLeft, 2, 1.0f);
+        if (st.inspector_asset_sub.isNotEmpty())
+        {
+          g.setColour(col(palette::textDim));
+          g.setFont(fonts.sans(palette::type::caption, 500));
+          draw_crisp_text(g, st.inspector_asset_sub, {card.x + 14.0f, card.bottom() - 26.0f, card.w - 28.0f, 18.0f},
+                          juce::Justification::centredLeft);
+        }
+      }
+    }
+    else
+    {
+      g.setColour(col(palette::textSub));
+      g.setFont(fonts.sans(palette::type::control, 500));
+      draw_crisp_text(g, "Click to browse Local Files or TONE3000...",
+                      {card.x + 14.0f, card.y + 52.0f, card.w - 28.0f, 22.0f}, juce::Justification::centredLeft);
+    }
+  }
 
   // Recessed well tracks for rounded segmented toggles.
   for (const auto& cap : st.inspector_capsules)
@@ -896,7 +1099,7 @@ void Painter::paint_inspector(juce::Graphics& g, const Fonts& fonts, const Edito
   {
     // 3 crisp LUFS metric tiles (Momentary, Short-Term, Integrated) on Tier 2.
     const float tile_w = (hdr.w - 16.0f) / 3.0f;
-    const float tile_y = hdr.y + 62.0f;
+    const float tile_y = hdr.y + 50.0f;
     const float vals[3] = {st.lufs.momentary_lufs, st.lufs.short_term_lufs, st.lufs.integrated_lufs};
     const char* caps[3] = {"Momentary", "Short-Term", "Integrated"};
     for (int i = 0; i < 3; ++i)
@@ -912,12 +1115,12 @@ void Painter::paint_inspector(juce::Graphics& g, const Fonts& fonts, const Edito
         std::snprintf(nb, sizeof(nb), "--");
 
       g.setColour(col(palette::text));
-      g.setFont(fonts.sans(14.5f, 600));
-      g.drawText(nb, juce::Rectangle<float>(tr.x, tr.y + 8.0f, tr.w, 18.0f).toNearestInt(), juce::Justification::centred);
+      g.setFont(fonts.sans(palette::type::value, 600));
+      draw_crisp_text(g, nb, {tr.x, tr.y + 6.0f, tr.w, 20.0f}, juce::Justification::centred);
 
       g.setColour(col(palette::textSub));
-      g.setFont(fonts.sans(10.5f, 500));
-      g.drawText(caps[i], juce::Rectangle<float>(tr.x, tr.y + 28.0f, tr.w, 15.0f).toNearestInt(), juce::Justification::centred);
+      g.setFont(fonts.sans(palette::type::caption, 500));
+      draw_crisp_text(g, caps[i], {tr.x, tr.y + 27.0f, tr.w, 17.0f}, juce::Justification::centred);
     }
   }
 }
@@ -932,199 +1135,201 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
     const auto r = Layout::librarySheetRect();
     g.setColour(col(palette::overlayBg));
     g.fillRoundedRectangle(to_juce(r), 14.0f);
+    g.setColour(col(0xFF262626));
+    g.drawRoundedRectangle(to_juce(r), 14.0f, 1.0f);
 
-    // Header: Library + [NAM | IR] capsule + [+ Folder] + [x]
+    const bool is_ir = (st.library_tab == plugin::AssetKind::Ir);
+    const uint32_t accent = is_ir ? palette::irBlue : palette::namRed;
+
+    // Unified Header: [< Back] | NAM/IR Browser | [Local Files | TONE3000] | [+ Folder] [Open File] [x]
+    draw_pill(g, fonts, {{r.x + 16.0f, r.y + 14.0f, 72.0f, 28.0f}, "lib_back_close", "Back",
+                         false, palette::white, st.hovered_id == "lib_back_close", PillIcon::Prev});
+
     g.setColour(col(palette::text));
-    g.setFont(fonts.sans(16.5f, 600));
-    g.drawText("Library", juce::Rectangle<float>(r.x + 16.0f, r.y + 13.0f, 74.0f, 26.0f).toNearestInt(),
+    g.setFont(fonts.sans(palette::type::title, 600));
+    g.drawText(is_ir ? "IR Browser" : "NAM Browser",
+               juce::Rectangle<float>(r.x + 100.0f, r.y + 14.0f, 126.0f, 28.0f).toNearestInt(),
                juce::Justification::centredLeft);
 
-    const RectF tab_cap{r.x + 92.0f, r.y + 13.0f, 100.0f, 26.0f};
-    g.setColour(col(palette::card));
-    g.fillRoundedRectangle(to_juce(tab_cap), 13.0f);
-    draw_pill(g, fonts, {{tab_cap.x + 2.0f, tab_cap.y + 2.0f, 52.0f, 22.0f}, "lib_tab_nam", "NAM",
-                         st.library_tab == plugin::AssetKind::Nam, palette::namRed,
-                         st.hovered_id == "lib_tab_nam", PillIcon::None, PillStyle::CapsuleSeg});
-    draw_pill(g, fonts, {{tab_cap.x + 54.0f, tab_cap.y + 2.0f, 44.0f, 22.0f}, "lib_tab_ir", "IR",
-                         st.library_tab == plugin::AssetKind::Ir, palette::irBlue,
-                         st.hovered_id == "lib_tab_ir", PillIcon::None, PillStyle::CapsuleSeg});
+    const RectF src_cap{r.x + 230.0f, r.y + 14.0f, 236.0f, 28.0f};
+    g.setColour(col(palette::well));
+    g.fillRoundedRectangle(to_juce(src_cap), 14.0f);
+    draw_pill(g, fonts, {{src_cap.x + 2.0f, src_cap.y + 2.0f, 116.0f, 24.0f}, "src_local", "Local Files",
+                         true, accent, st.hovered_id == "src_local", PillIcon::Monitor, PillStyle::CapsuleSeg});
+    draw_pill(g, fonts, {{src_cap.x + 118.0f, src_cap.y + 2.0f, 116.0f, 24.0f}, "src_t3k", "TONE3000",
+                         false, accent, st.hovered_id == "src_t3k", PillIcon::T3kLogo, PillStyle::CapsuleSeg});
 
-    draw_pill(g, fonts, {{r.right() - 196.0f, r.y + 13.0f, 68.0f, 26.0f}, "lib_open_file", "Open File",
-                         false, palette::white, st.hovered_id == "lib_open_file"});
-    draw_pill(g, fonts, {{r.right() - 122.0f, r.y + 13.0f, 74.0f, 26.0f}, "lib_add_folder", "+ Folder",
+    draw_pill(g, fonts, {{r.right() - 242.0f, r.y + 14.0f, 96.0f, 28.0f}, "lib_add_folder", "+ Folder",
                          false, palette::white, st.hovered_id == "lib_add_folder"});
-    draw_pill(g, fonts, {{r.right() - 42.0f, r.y + 13.0f, 26.0f, 26.0f}, "overlay_close", "x",
-                         false, palette::namRed, st.hovered_id == "overlay_close"});
+    draw_pill(g, fonts, {{r.right() - 140.0f, r.y + 14.0f, 96.0f, 28.0f}, "lib_open_file", "Open File",
+                         false, palette::white, st.hovered_id == "lib_open_file"});
+    draw_pill(g, fonts, {{r.right() - 36.0f, r.y + 14.0f, 22.0f, 28.0f}, "overlay_close", "x",
+                         false, palette::white, st.hovered_id == "overlay_close"});
 
-    // Search bar (y = r.y + 49, h = 30)
-    const RectF srch{r.x + 16.0f, r.y + 49.0f, r.w - 32.0f, 30.0f};
-    g.setColour(col(palette::card));
-    g.fillRoundedRectangle(to_juce(srch), 8.0f);
-    if (st.library_search_focused)
+    // Left Pane: Full Folder Structure Tree (296 px wide)
+    const RectF left_pane{r.x + 16.0f, r.y + 54.0f, 296.0f, r.h - 70.0f};
+    g.setColour(col(0xFF111111));
+    g.fillRoundedRectangle(to_juce(left_pane), 12.0f);
+
+    g.setColour(col(palette::textDim));
+    g.setFont(fonts.sans(palette::type::caption, 600));
+    g.drawText("FOLDERS", juce::Rectangle<float>(left_pane.x + 14.0f, left_pane.y + 8.0f, 120.0f, 20.0f).toNearestInt(),
+               juce::Justification::centredLeft);
+
+    const float fy = left_pane.y + 34.0f;
+    const float frow_h = 34.0f;
+    const int max_frows = std::max(1, static_cast<int>((left_pane.bottom() - fy - 8.0f) / frow_h));
+    if (st.library_folders.size() <= 1 && st.library_roots.empty())
     {
-      g.setColour(col(0xFF4A4A4A));
-      g.drawRoundedRectangle(to_juce(srch), 8.0f, 1.2f);
-    }
-    g.setColour(col(0xFF707070));
-    g.drawEllipse(srch.x + 10.0f, srch.cy() - 5.5f, 9.0f, 9.0f, 1.4f);
-    g.drawLine(srch.x + 17.5f, srch.cy() + 2.0f, srch.x + 21.5f, srch.cy() + 6.0f, 1.4f);
-
-    const bool has_q = st.library_search.isNotEmpty();
-    g.setColour(col(has_q ? palette::text : palette::textDim));
-    g.setFont(fonts.sans(12.5f, 500));
-    const juce::String search_disp = has_q ? (st.library_search + (st.library_search_focused ? "|" : ""))
-                                           : (st.library_search_focused ? "|" : "Search models & folders...");
-    g.drawText(search_disp,
-               juce::Rectangle<float>(srch.x + 28.0f, srch.y, srch.w - 56.0f, srch.h).toNearestInt(),
-               juce::Justification::centredLeft, true);
-    if (has_q)
-    {
-      const RectF clr{srch.right() - 26.0f, srch.y + 3.0f, 24.0f, 24.0f};
-      g.setColour(col(st.hovered_id == "lib_search_clear" ? palette::text : palette::textSub));
-      g.setFont(fonts.sans(13.0f, 600));
-      g.drawText("x", to_juce(clr).toNearestInt(), juce::Justification::centred);
-    }
-
-    // Navigation & breadcrumb bar (y = r.y + 87, h = 28)
-    const RectF nav{r.x + 16.0f, r.y + 87.0f, r.w - 32.0f, 28.0f};
-    g.setColour(col(palette::card));
-    g.fillRoundedRectangle(to_juce(nav), 8.0f);
-
-    const bool can_back = st.library_current_dir.isNotEmpty() && !has_q;
-    const RectF back_r{nav.x + 2.0f, nav.y + 2.0f, 24.0f, 24.0f};
-    if (can_back && st.hovered_id == "lib_back")
-    {
-      g.setColour(col(palette::cardHover));
-      g.fillRoundedRectangle(to_juce(back_r), 6.0f);
-    }
-    draw_glyph(g, PillIcon::Prev, back_r.cx(), back_r.cy(), can_back ? palette::text : 0xFF3E3E3E);
-
-    juce::String crumb_str;
-    if (has_q)
-    {
-      crumb_str = "Search results";
+      g.setColour(col(palette::textDim));
+      g.setFont(fonts.sans(palette::type::caption, 500));
+      g.drawFittedText("Click + Folder to sync your local NAM / IR directories",
+                       juce::Rectangle<float>(left_pane.x + 16.0f, fy + 24.0f, left_pane.w - 32.0f, 44.0f).toNearestInt(),
+                       juce::Justification::centred, 2, 1.0f);
     }
     else
     {
-      for (std::size_t i = 0; i < st.library_breadcrumbs.size(); ++i)
+      for (int i = 0; i < max_frows; ++i)
       {
-        if (i > 0) crumb_str += "  >  ";
-        crumb_str += st.library_breadcrumbs[i];
+        const int idx = st.library_folder_scroll + i;
+        if (idx >= static_cast<int>(st.library_folders.size())) break;
+        const auto& f = st.library_folders[static_cast<std::size_t>(idx)];
+        const RectF row{left_pane.x + 8.0f, fy + static_cast<float>(i) * frow_h, left_pane.w - 16.0f, frow_h - 4.0f};
+        const bool hov = (st.hovered_id == "lib_frow_" + juce::String(i));
+        const bool hov_rm = (st.hovered_id == "lib_frm_" + juce::String(i));
+        if (f.is_selected || hov || hov_rm)
+        {
+          g.setColour(col(f.is_selected ? palette::cardSel : palette::cardHover));
+          g.fillRoundedRectangle(to_juce(row), 8.0f);
+        }
+
+        const float indent = static_cast<float>(std::min(f.depth, 4)) * 14.0f;
+        draw_glyph(g, PillIcon::Folder, row.x + 15.0f + indent, row.cy(),
+                   f.is_selected ? accent : (f.has_active_child ? palette::text : palette::textSub));
+
+        const float right_reserve = f.is_root ? 58.0f : 38.0f;
+        g.setColour(col(f.is_selected ? palette::text : palette::textSub));
+        g.setFont(fonts.sans(palette::type::control, f.is_selected ? 600 : 500));
+        draw_crisp_text(g, f.name, {row.x + 30.0f + indent, row.y, std::max(40.0f, row.w - 30.0f - indent - right_reserve), row.h},
+                        juce::Justification::centredLeft);
+
+        g.setColour(col(palette::textDim));
+        g.setFont(fonts.sans(palette::type::caption, 500));
+        draw_crisp_text(g, juce::String(f.file_count),
+                        {row.right() - (f.is_root ? 56.0f : 36.0f), row.y, 28.0f, row.h},
+                        juce::Justification::centredRight);
+
+        if (f.is_root && (hov || hov_rm || f.is_selected))
+        {
+          const RectF rm_r{row.right() - 26.0f, row.y + 3.0f, 22.0f, 24.0f};
+          if (hov_rm)
+          {
+            g.setColour(col(0xFF2D1818));
+            g.fillRoundedRectangle(to_juce(rm_r), 6.0f);
+          }
+          draw_glyph(g, PillIcon::Trash, rm_r.cx(), rm_r.cy(), hov_rm ? palette::namRed : palette::textDim);
+        }
       }
-      if (crumb_str.isEmpty()) crumb_str = "Folders";
     }
-    g.setColour(col(palette::text));
-    g.setFont(fonts.sans(12.0f, 600));
-    g.drawText(crumb_str,
-               juce::Rectangle<float>(nav.x + 30.0f, nav.y, nav.w - 122.0f, nav.h).toNearestInt(),
-               juce::Justification::centredLeft, true);
 
+    // Right Pane: Search Bar + Breadcrumb + File List
+    const float rx = left_pane.right() + 12.0f;
+    const float rw = r.right() - 16.0f - rx;
+    const RectF srch{rx, r.y + 54.0f, rw, 34.0f};
+    g.setColour(col(palette::card));
+    g.fillRoundedRectangle(to_juce(srch), 9.0f);
+    if (st.library_search_focused)
+    {
+      g.setColour(col(accent).withAlpha(0.75f));
+      g.drawRoundedRectangle(to_juce(srch), 9.0f, 1.25f);
+    }
+
+    const bool has_q = st.library_search.isNotEmpty();
+    const auto srch_font = fonts.sans(palette::type::control, 500);
+    g.setFont(srch_font);
+    g.setColour(col(has_q ? palette::text : palette::textDim));
+    draw_crisp_text(g, has_q ? st.library_search : (is_ir ? "Search local .wav impulse responses..." : "Search local .nam captures..."),
+                    {srch.x + 12.0f, srch.y, srch.w - 40.0f, srch.h}, juce::Justification::centredLeft);
+    if (st.library_search_focused && st.t3k_caret_visible)
+    {
+      const float txt_w = has_q ? juce::GlyphArrangement::getStringWidth(srch_font, st.library_search) : 0.0f;
+      const float caret_x = std::min(srch.x + 12.0f + txt_w + (has_q ? 1.5f : 0.0f), srch.right() - 34.0f);
+      g.setColour(col(palette::white));
+      g.fillRect(caret_x, srch.y + 8.0f, 1.6f, srch.h - 16.0f);
+    }
+    if (has_q)
+    {
+      draw_pill(g, fonts, {{srch.right() - 28.0f, srch.y + 4.0f, 24.0f, 26.0f}, "lib_search_clear", "x",
+                           false, palette::white, st.hovered_id == "lib_search_clear"});
+    }
+
+    // Folder heading + count line
+    const juce::String crumb_str = st.library_breadcrumbs.empty() ? "All Folders" : st.library_breadcrumbs.back();
+    g.setColour(col(palette::textSub));
+    g.setFont(fonts.sans(palette::type::caption, 600));
+    draw_crisp_text(g, crumb_str, {rx + 4.0f, r.y + 94.0f, rw - 110.0f, 24.0f}, juce::Justification::centredLeft);
     g.setColour(col(palette::textDim));
-    g.setFont(fonts.sans(11.0f, 500));
-    g.drawText(st.library_count_text,
-               juce::Rectangle<float>(nav.right() - 92.0f, nav.y, 84.0f, nav.h).toNearestInt(),
-               juce::Justification::centredRight, true);
+    g.setFont(fonts.sans(palette::type::caption, 500));
+    draw_crisp_text(g, st.library_count_text, {rx + rw - 104.0f, r.y + 94.0f, 100.0f, 24.0f}, juce::Justification::centredRight);
 
-    // Scrollable hierarchical folder & file list (y = r.y + 123)
-    const float list_y = r.y + 123.0f;
-    const float row_h = 34.0f;
-    const int max_rows = static_cast<int>((r.bottom() - list_y - 14.0f) / row_h);
+    // Scrollable File List
+    const float list_y = r.y + 124.0f;
+    const float row_h = 38.0f;
+    const int max_rows = std::max(1, static_cast<int>((r.bottom() - list_y - 14.0f) / row_h));
     if (st.library_rows.empty())
     {
       g.setColour(col(palette::textDim));
-      g.setFont(fonts.sans(13.0f, 500));
+      g.setFont(fonts.sans(palette::type::value, 500));
       const juce::String empty_msg = has_q ? "No matching files found"
-                                           : "Click + Folder to add your NAM or IR folders";
+                                           : (is_ir ? "No .wav IR files in this folder - click + Folder or Open File"
+                                                    : "No .nam models in this folder - click + Folder or Open File");
       g.drawText(empty_msg,
-                 juce::Rectangle<float>(r.x + 24.0f, list_y + 40.0f, r.w - 48.0f, 40.0f).toNearestInt(),
+                 juce::Rectangle<float>(rx + 20.0f, list_y + 110.0f, rw - 40.0f, 40.0f).toNearestInt(),
                  juce::Justification::centred);
     }
     else
     {
-      const uint32_t dot_col = (st.library_tab == plugin::AssetKind::Nam) ? palette::namRed : palette::irBlue;
       for (int i = 0; i < max_rows; ++i)
       {
         const int idx = st.library_scroll + i;
-        if (idx >= static_cast<int>(st.library_rows.size()))
-          break;
+        if (idx >= static_cast<int>(st.library_rows.size())) break;
         const auto& e = st.library_rows[static_cast<std::size_t>(idx)];
-        const RectF row{r.x + 16.0f, list_y + static_cast<float>(i) * row_h, r.w - 32.0f, row_h - 4.0f};
+        const RectF row{rx, list_y + static_cast<float>(i) * row_h, rw, row_h - 4.0f};
         const bool hov = (st.hovered_id == "lib_row_" + juce::String(i));
-        const bool hov_rm = (st.hovered_id == "lib_rm_" + juce::String(i));
-        g.setColour(col((e.is_active || hov || hov_rm) ? palette::cardHover : palette::card));
+        g.setColour(col((e.is_active || hov) ? palette::cardHover : palette::card));
         g.fillRoundedRectangle(to_juce(row), 8.0f);
         if (e.is_active)
         {
+          g.setColour(col(accent));
+          g.drawRoundedRectangle(to_juce(row), 8.0f, 1.4f);
+        }
+
+        g.setColour(col(accent));
+        g.fillEllipse(row.x + 12.0f, row.cy() - 3.5f, 7.0f, 7.0f);
+
+        g.setColour(col(palette::text));
+        g.setFont(fonts.sans(palette::type::value, e.is_active ? 600 : 500));
+        const float right_pad = e.is_active ? 38.0f : (e.meta.isNotEmpty() ? 180.0f : 14.0f);
+        draw_crisp_text(g, e.name, {row.x + 28.0f, row.y, row.w - 28.0f - right_pad, row.h}, juce::Justification::centredLeft);
+
+        if (e.is_active)
+        {
+          const float cx = row.right() - 18.0f;
+          const float cy = row.cy();
           g.setColour(col(palette::white));
-          g.drawRoundedRectangle(to_juce(row), 8.0f, 1.5f);
+          g.fillEllipse(cx - 8.0f, cy - 8.0f, 16.0f, 16.0f);
+          juce::Path tick;
+          tick.startNewSubPath(cx - 3.8f, cy + 0.2f);
+          tick.lineTo(cx - 1.0f, cy + 3.0f);
+          tick.lineTo(cx + 4.0f, cy - 2.6f);
+          g.setColour(col(0xFF0A0A0A));
+          g.strokePath(tick, juce::PathStrokeType(1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
-
-        if (e.is_folder)
+        else if (e.meta.isNotEmpty())
         {
-          draw_glyph(g, PillIcon::Folder, row.x + 17.0f, row.cy(), palette::textSub);
-          g.setColour(col(palette::text));
-          g.setFont(fonts.sans(12.5f, 600));
-          g.drawText(e.name, juce::Rectangle<float>(row.x + 34.0f, row.y, row.w - 124.0f, row.h).toNearestInt(),
-                     juce::Justification::centredLeft, true);
-
-          if (e.has_active_child)
-          {
-            g.setColour(col(dot_col));
-            g.fillEllipse(row.right() - 86.0f, row.cy() - 3.5f, 7.0f, 7.0f);
-          }
-
           g.setColour(col(palette::textDim));
-          g.setFont(fonts.sans(11.5f, 500));
-          g.drawText(e.meta, juce::Rectangle<float>(row.right() - 76.0f, row.y, 42.0f, row.h).toNearestInt(),
-                     juce::Justification::centredRight, true);
-
-          if (e.is_root)
-          {
-            const RectF rm_r{row.right() - 28.0f, row.y + 3.0f, 24.0f, 24.0f};
-            if (hov_rm)
-            {
-              g.setColour(col(0xFF2D1818));
-              g.fillRoundedRectangle(to_juce(rm_r), 6.0f);
-            }
-            draw_glyph(g, PillIcon::Trash, rm_r.cx(), rm_r.cy(), hov_rm ? palette::namRed : palette::textDim);
-          }
-          else
-          {
-            draw_glyph(g, PillIcon::Next, row.right() - 15.0f, row.cy(), palette::textDim);
-          }
-        }
-        else
-        {
-          g.setColour(col(dot_col));
-          g.fillEllipse(row.x + 12.0f, row.cy() - 3.5f, 7.0f, 7.0f);
-
-          g.setColour(col(palette::text));
-          g.setFont(fonts.sans(12.5f, e.is_active ? 600 : 500));
-          const float right_pad = e.is_active ? 36.0f : (e.meta.isNotEmpty() ? 124.0f : 12.0f);
-          g.drawText(e.name, juce::Rectangle<float>(row.x + 28.0f, row.y, row.w - 28.0f - right_pad, row.h).toNearestInt(),
-                     juce::Justification::centredLeft, true);
-
-          if (e.is_active)
-          {
-            // Small crisp 16x16 white circular tick icon.
-            const float cx = row.right() - 18.0f;
-            const float cy = row.cy();
-            g.setColour(col(palette::white));
-            g.fillEllipse(cx - 8.0f, cy - 8.0f, 16.0f, 16.0f);
-            juce::Path tick;
-            tick.startNewSubPath(cx - 3.8f, cy + 0.2f);
-            tick.lineTo(cx - 1.0f, cy + 3.0f);
-            tick.lineTo(cx + 4.0f, cy - 2.6f);
-            g.setColour(col(0xFF0A0A0A));
-            g.strokePath(tick, juce::PathStrokeType(1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-          }
-          else if (e.meta.isNotEmpty())
-          {
-            g.setColour(col(palette::textDim));
-            g.setFont(fonts.sans(11.0f, 500));
-            g.drawText(e.meta, juce::Rectangle<float>(row.right() - 118.0f, row.y, 108.0f, row.h).toNearestInt(),
-                       juce::Justification::centredRight, true);
-          }
+          g.setFont(fonts.sans(palette::type::caption, 500));
+          draw_crisp_text(g, e.meta, {row.right() - 174.0f, row.y, 162.0f, row.h}, juce::Justification::centredRight);
         }
       }
     }
@@ -1314,10 +1519,9 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
     g.fillRoundedRectangle(to_juce(srch), 8.0f);
     const bool has_q = st.preset_search.isNotEmpty();
     g.setColour(col(has_q ? palette::text : palette::textDim));
-    g.setFont(fonts.sans(12.0f, 500));
-    g.drawText(has_q ? st.preset_search : "Type to search presets...",
-               juce::Rectangle<float>(srch.x + 10.0f, srch.y, srch.w - 34.0f, srch.h).toNearestInt(),
-               juce::Justification::centredLeft, true);
+    g.setFont(fonts.sans(palette::type::control, 500));
+    draw_crisp_text(g, has_q ? st.preset_search : "Type to search presets...",
+                    {srch.x + 10.0f, srch.y, srch.w - 34.0f, srch.h}, juce::Justification::centredLeft);
     if (has_q)
       draw_pill(g, fonts, {{srch.right() - 24.0f, srch.y + 2.0f, 22.0f, 24.0f}, "pre_search_clear", "x",
                            false, palette::white, st.hovered_id == "pre_search_clear"});
@@ -1335,29 +1539,26 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
       const juce::String crumb = has_q ? "Search results"
                                        : (in_sub ? ("Presets  >  " + st.preset_current_folder) : "Presets");
       g.setColour(col(palette::text));
-      g.setFont(fonts.sans(11.5f, 600));
-      g.drawText(crumb,
-                 juce::Rectangle<float>(nav.x + (in_sub ? 30.0f : 4.0f), nav.y, nav.w - 110.0f, nav.h).toNearestInt(),
-                 juce::Justification::centredLeft, true);
+      g.setFont(fonts.sans(palette::type::caption, 600));
+      draw_crisp_text(g, crumb, {nav.x + (in_sub ? 30.0f : 4.0f), nav.y, nav.w - 110.0f, nav.h}, juce::Justification::centredLeft);
 
       const juce::String cnt = juce::String(static_cast<int>(st.preset_rows.size())) +
                                (in_sub || has_q ? " presets" : " folders");
       g.setColour(col(palette::textDim));
-      g.setFont(fonts.sans(11.0f, 500));
-      g.drawText(cnt, juce::Rectangle<float>(nav.right() - 80.0f, nav.y, 76.0f, nav.h).toNearestInt(),
-                 juce::Justification::centredRight, true);
+      g.setFont(fonts.sans(palette::type::caption, 500));
+      draw_crisp_text(g, cnt, {nav.right() - 80.0f, nav.y, 76.0f, nav.h}, juce::Justification::centredRight);
       cur_y += 28.0f;
     }
 
     // Scrollable folder / preset list
     const float bottom_pad = st.preset_toast_ticks > 0 ? 30.0f : 12.0f;
-    const float row_h = 34.0f;
+    const float row_h = 38.0f;
     const int max_rows = std::max(1, static_cast<int>((r.bottom() - cur_y - bottom_pad) / row_h));
 
     if (st.preset_rows.empty())
     {
       g.setColour(col(palette::textDim));
-      g.setFont(fonts.sans(12.5f, 500));
+      g.setFont(fonts.sans(palette::type::control, 500));
       const juce::String msg = has_q ? "No matching presets" : "Empty folder - click Save As to save a preset here";
       g.drawText(msg, juce::Rectangle<float>(r.x + 20.0f, cur_y + 28.0f, r.w - 40.0f, 36.0f).toNearestInt(),
                  juce::Justification::centred);
@@ -1387,9 +1588,8 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
         {
           draw_glyph(g, PillIcon::Folder, row.x + 17.0f, row.cy(), palette::gold);
           g.setColour(col(palette::text));
-          g.setFont(fonts.sans(12.5f, 600));
-          g.drawText(e.name, juce::Rectangle<float>(row.x + 34.0f, row.y, row.w - 110.0f, row.h).toNearestInt(),
-                     juce::Justification::centredLeft, true);
+          g.setFont(fonts.sans(palette::type::value, 600));
+          draw_crisp_text(g, e.name, {row.x + 34.0f, row.y, row.w - 110.0f, row.h}, juce::Justification::centredLeft);
 
           if (e.has_active_child)
           {
@@ -1397,18 +1597,16 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
             g.fillEllipse(row.right() - 62.0f, row.cy() - 3.0f, 6.0f, 6.0f);
           }
           g.setColour(col(palette::textDim));
-          g.setFont(fonts.sans(11.5f, 500));
-          g.drawText(e.meta, juce::Rectangle<float>(row.right() - 52.0f, row.y, 26.0f, row.h).toNearestInt(),
-                     juce::Justification::centredRight, true);
+          g.setFont(fonts.sans(palette::type::caption, 500));
+          draw_crisp_text(g, e.meta, {row.right() - 52.0f, row.y, 26.0f, row.h}, juce::Justification::centredRight);
           draw_glyph(g, PillIcon::Next, row.right() - 14.0f, row.cy(), palette::textDim);
         }
         else
         {
           g.setColour(col(palette::text));
-          g.setFont(fonts.sans(12.5f, e.is_active ? 600 : 500));
+          g.setFont(fonts.sans(palette::type::value, e.is_active ? 600 : 500));
           const float right_reserve = e.is_template ? 78.0f : 104.0f;
-          g.drawText(e.name, juce::Rectangle<float>(row.x + 12.0f, row.y, row.w - 12.0f - right_reserve, row.h).toNearestInt(),
-                     juce::Justification::centredLeft, true);
+          draw_crisp_text(g, e.name, {row.x + 12.0f, row.y, row.w - 12.0f - right_reserve, row.h}, juce::Justification::centredLeft);
 
           if (!e.is_template && (hov || hov_dup || hov_del))
           {
@@ -1417,20 +1615,19 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
             g.setColour(col(hov_dup ? 0xFF333333 : 0xFF242424));
             g.fillRoundedRectangle(to_juce(dup_r), 5.0f);
             g.setColour(col(hov_dup ? palette::white : palette::textSub));
-            g.setFont(fonts.sans(10.5f, 600));
-            g.drawText("Copy", to_juce(dup_r).toNearestInt(), juce::Justification::centred);
+            g.setFont(fonts.sans(palette::type::caption, 600));
+            draw_crisp_text(g, "Copy", to_juce(dup_r), juce::Justification::centred);
 
             g.setColour(col(hov_del ? 0xFF331818 : 0xFF242424));
             g.fillRoundedRectangle(to_juce(del_r), 5.0f);
             g.setColour(col(hov_del ? palette::namRed : palette::textSub));
-            g.drawText("Del", to_juce(del_r).toNearestInt(), juce::Justification::centred);
+            draw_crisp_text(g, "Del", to_juce(del_r), juce::Justification::centred);
           }
           else if (e.meta.isNotEmpty() && !e.is_active)
           {
             g.setColour(col(palette::textDim));
-            g.setFont(fonts.sans(11.0f, 500));
-            g.drawText(e.meta, juce::Rectangle<float>(row.right() - 96.0f, row.y, 86.0f, row.h).toNearestInt(),
-                       juce::Justification::centredRight, true);
+            g.setFont(fonts.sans(palette::type::caption, 500));
+            draw_crisp_text(g, e.meta, {row.right() - 96.0f, row.y, 86.0f, row.h}, juce::Justification::centredRight);
           }
 
           if (e.is_active)
@@ -1453,10 +1650,364 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
     if (st.preset_toast_ticks > 0 && st.preset_toast.isNotEmpty())
     {
       g.setColour(col(palette::green));
-      g.setFont(fonts.sans(11.5f, 600));
-      g.drawText(st.preset_toast,
-                 juce::Rectangle<float>(r.x + 16.0f, r.bottom() - 24.0f, r.w - 32.0f, 18.0f).toNearestInt(),
-                 juce::Justification::centredLeft, true);
+      g.setFont(fonts.sans(palette::type::caption, 600));
+      draw_crisp_text(g, st.preset_toast, {r.x + 16.0f, r.bottom() - 24.0f, r.w - 32.0f, 18.0f}, juce::Justification::centredLeft);
+    }
+  }
+  else if (st.open_overlay == OverlayKind::Tone3000)
+  {
+    const auto r = Layout::t3kSheetRect();
+    g.setColour(col(palette::overlayBg));
+    g.fillRoundedRectangle(to_juce(r), 14.0f);
+    g.setColour(col(0xFF262626));
+    g.drawRoundedRectangle(to_juce(r), 14.0f, 1.0f);
+
+    const uint32_t accent = st.t3k_ir_only ? palette::irBlue : palette::namRed;
+
+    // Unified Header: [< Back] | NAM/IR Browser | [Local Files | TONE3000] | Right: [@user / Sign In] [x]
+    draw_pill(g, fonts, {{r.x + 16.0f, r.y + 14.0f, 72.0f, 28.0f}, "t3k_back", "Back",
+                         false, palette::white, st.hovered_id == "t3k_back", PillIcon::Prev});
+
+    g.setColour(col(palette::text));
+    g.setFont(fonts.sans(palette::type::title, 600));
+    g.drawText(st.t3k_ir_only ? "IR Browser" : "NAM Browser",
+               juce::Rectangle<float>(r.x + 100.0f, r.y + 14.0f, 126.0f, 28.0f).toNearestInt(),
+               juce::Justification::centredLeft);
+
+    const RectF src_cap{r.x + 230.0f, r.y + 14.0f, 236.0f, 28.0f};
+    g.setColour(col(palette::well));
+    g.fillRoundedRectangle(to_juce(src_cap), 14.0f);
+    draw_pill(g, fonts, {{src_cap.x + 2.0f, src_cap.y + 2.0f, 116.0f, 24.0f}, "src_local", "Local Files",
+                         false, accent, st.hovered_id == "src_local", PillIcon::Monitor, PillStyle::CapsuleSeg});
+    draw_pill(g, fonts, {{src_cap.x + 118.0f, src_cap.y + 2.0f, 116.0f, 24.0f}, "src_t3k", "TONE3000",
+                         true, accent, st.hovered_id == "src_t3k", PillIcon::T3kLogo, PillStyle::CapsuleSeg});
+
+    if (st.t3k_signed_in)
+    {
+      g.setColour(col(palette::textSub));
+      g.setFont(fonts.sans(palette::type::caption, 600));
+      draw_crisp_text(g, "@" + st.t3k_username, {r.right() - 252.0f, r.y + 14.0f, 132.0f, 28.0f}, juce::Justification::centredRight);
+      draw_pill(g, fonts, {{r.right() - 114.0f, r.y + 14.0f, 72.0f, 28.0f}, "t3k_signout", "Sign Out",
+                           false, palette::white, st.hovered_id == "t3k_signout"});
+    }
+    else
+    {
+      draw_pill(g, fonts, {{r.right() - 124.0f, r.y + 14.0f, 82.0f, 28.0f}, "t3k_signin",
+                           st.t3k_signing_in ? "Opening..." : "Sign In",
+                           true, palette::namRed, st.hovered_id == "t3k_signin"});
+    }
+    draw_pill(g, fonts, {{r.right() - 36.0f, r.y + 14.0f, 22.0f, 28.0f}, "overlay_close", "x",
+                         false, palette::white, st.hovered_id == "overlay_close"});
+
+    // Centered Sign-In / API Key setup panel when explicitly toggled or signing in with no key.
+    if (st.t3k_show_auth_panel)
+    {
+      const RectF card{r.cx() - 250.0f, r.y + 112.0f, 500.0f, 268.0f};
+      g.setColour(col(palette::card));
+      g.fillRoundedRectangle(to_juce(card), 14.0f);
+
+      g.setColour(col(palette::text));
+      g.setFont(fonts.sans(palette::type::title, 600));
+      g.drawText("Connect TONE3000", juce::Rectangle<float>(card.x + 24.0f, card.y + 22.0f, card.w - 48.0f, 26.0f).toNearestInt(),
+                 juce::Justification::centred);
+
+      g.setColour(col(palette::textSub));
+      g.setFont(fonts.sans(palette::type::caption, 500));
+      g.drawText("Paste your Publishable API Key (t3k_pub_...) from tone3000.com -> Settings -> API Keys",
+                 juce::Rectangle<float>(card.x + 24.0f, card.y + 56.0f, card.w - 48.0f, 34.0f).toNearestInt(),
+                 juce::Justification::centred);
+
+      const RectF key_box{card.x + 28.0f, card.y + 104.0f, card.w - 56.0f, 34.0f};
+      g.setColour(col(palette::well));
+      g.fillRoundedRectangle(to_juce(key_box), 8.0f);
+      g.setColour(col(st.t3k_key_editing ? palette::white : 0xFF343434));
+      g.drawRoundedRectangle(to_juce(key_box), 8.0f, 1.2f);
+      g.setColour(col(st.t3k_key_input.isEmpty() ? palette::textDim : palette::text));
+      g.setFont(fonts.sans(palette::type::control, 500));
+      const juce::String ktxt = st.t3k_key_input.isEmpty()
+                                    ? "Click & press Ctrl+V to paste t3k_pub_..."
+                                    : (st.t3k_key_editing ? (st.t3k_key_input + "|") : st.t3k_key_input);
+      draw_crisp_text(g, ktxt, {key_box.x + 10.0f, key_box.y, key_box.w - 20.0f, key_box.h}, juce::Justification::centredLeft);
+
+      draw_pill(g, fonts, {{card.cx() - 150.0f, card.y + 158.0f, 142.0f, 34.0f}, "t3k_save_key", "Save Key & Sign In",
+                           true, palette::namRed, st.hovered_id == "t3k_save_key"});
+      draw_pill(g, fonts, {{card.cx() + 8.0f, card.y + 158.0f, 142.0f, 34.0f}, "t3k_browse_guest", "Browse Public",
+                           false, palette::white, st.hovered_id == "t3k_browse_guest"});
+
+      if (st.t3k_status.isNotEmpty())
+      {
+        g.setColour(col(palette::gold));
+        g.setFont(fonts.sans(palette::type::caption, 500));
+        draw_crisp_text(g, st.t3k_status, {card.x + 24.0f, card.y + 210.0f, card.w - 48.0f, 22.0f}, juce::Justification::centred);
+      }
+      return;
+    }
+
+    // Search bar (y = r.y + 54, full width minus Search button)
+    const RectF srch{r.x + 16.0f, r.y + 54.0f, r.w - 116.0f, 34.0f};
+    g.setColour(col(palette::card));
+    g.fillRoundedRectangle(to_juce(srch), 9.0f);
+    if (st.t3k_search_focused)
+    {
+      g.setColour(col(accent).withAlpha(0.75f));
+      g.drawRoundedRectangle(to_juce(srch), 9.0f, 1.25f);
+    }
+    const bool has_q = st.t3k_search.isNotEmpty();
+    const auto srch_font = fonts.sans(palette::type::control, 500);
+    g.setFont(srch_font);
+    g.setColour(col(has_q ? palette::text : palette::textDim));
+    draw_crisp_text(g, has_q ? st.t3k_search : "Search amps, pedals, makers, tags... (press Enter)",
+                    {srch.x + 12.0f, srch.y, srch.w - 40.0f, srch.h}, juce::Justification::centredLeft);
+    if (st.t3k_search_focused && st.t3k_caret_visible)
+    {
+      const float txt_w = has_q ? juce::GlyphArrangement::getStringWidth(srch_font, st.t3k_search) : 0.0f;
+      const float caret_x = std::min(srch.x + 12.0f + txt_w + (has_q ? 1.5f : 0.0f), srch.right() - 34.0f);
+      g.setColour(col(palette::white));
+      g.fillRect(caret_x, srch.y + 8.0f, 1.6f, srch.h - 16.0f);
+    }
+    if (has_q)
+      draw_pill(g, fonts, {{srch.right() - 28.0f, srch.y + 4.0f, 24.0f, 26.0f}, "t3k_search_clear", "x",
+                           false, palette::white, st.hovered_id == "t3k_search_clear"});
+    draw_pill(g, fonts, {{srch.right() + 8.0f, srch.y, 76.0f, 34.0f}, "t3k_search_go", "Search",
+                         true, accent, st.hovered_id == "t3k_search_go"});
+
+    // Filter bar (y = r.y + 96): Sort well + Gear well + status readout
+    const float fy = r.y + 96.0f;
+    const RectF sort_cap{r.x + 16.0f, fy, 226.0f, 28.0f};
+    g.setColour(col(palette::well));
+    g.fillRoundedRectangle(to_juce(sort_cap), 14.0f);
+    draw_pill(g, fonts, {{sort_cap.x + 2.0f, sort_cap.y + 2.0f, 78.0f, 24.0f}, "t3k_sort_0", "Trending",
+                         st.t3k_sort == plugin::T3kSort::Trending, palette::white, st.hovered_id == "t3k_sort_0", PillIcon::None, PillStyle::CapsuleSeg});
+    draw_pill(g, fonts, {{sort_cap.x + 80.0f, sort_cap.y + 2.0f, 64.0f, 24.0f}, "t3k_sort_1", "Latest",
+                         st.t3k_sort == plugin::T3kSort::Latest, palette::white, st.hovered_id == "t3k_sort_1", PillIcon::None, PillStyle::CapsuleSeg});
+    draw_pill(g, fonts, {{sort_cap.x + 144.0f, sort_cap.y + 2.0f, 80.0f, 24.0f}, "t3k_sort_2", "Favorites",
+                         st.t3k_sort == plugin::T3kSort::Favorites, palette::white, st.hovered_id == "t3k_sort_2", PillIcon::None, PillStyle::CapsuleSeg});
+
+    if (!st.t3k_ir_only)
+    {
+      const RectF gear_cap{sort_cap.right() + 12.0f, fy, 434.0f, 28.0f};
+      g.setColour(col(palette::well));
+      g.fillRoundedRectangle(to_juce(gear_cap), 14.0f);
+      const char* glbls[6] = {"All", "Amp + Cab", "Amp Head", "Cabinet", "Pedal", "Outboard"};
+      const float gws[6] = {46.0f, 86.0f, 84.0f, 72.0f, 62.0f, 80.0f};
+      float gx = gear_cap.x + 2.0f;
+      for (int i = 0; i < 6; ++i)
+      {
+        const auto id = "t3k_gear_" + juce::String(i);
+        draw_pill(g, fonts, {{gx, gear_cap.y + 2.0f, gws[i], 24.0f}, id, glbls[i],
+                             static_cast<int>(st.t3k_gear) == i, accent, st.hovered_id == id, PillIcon::None, PillStyle::CapsuleSeg});
+        gx += gws[i];
+      }
+    }
+
+    if (st.t3k_loading || st.t3k_status.isNotEmpty())
+    {
+      const bool is_err = !st.t3k_loading &&
+                          (st.t3k_status.containsIgnoreCase("failed") ||
+                           st.t3k_status.containsIgnoreCase("error") ||
+                           st.t3k_status.containsIgnoreCase("expired"));
+      g.setColour(col(st.t3k_loading ? palette::gold : (is_err ? palette::namRed : palette::green)));
+      g.setFont(fonts.sans(palette::type::caption, 600));
+      draw_crisp_text(g, st.t3k_loading ? "Loading from TONE3000..." : st.t3k_status,
+                      {r.right() - 360.0f, fy, 344.0f, 28.0f}, juce::Justification::centredRight);
+    }
+
+    const float content_y = r.y + 136.0f;
+    const float footer_y = r.bottom() - 36.0f;
+
+    // Multi-capture Tone Pack detail picker OR 2-column horizontal visual card grid.
+    if (st.t3k_selected_tone_id > 0)
+    {
+      draw_pill(g, fonts, {{r.x + 16.0f, content_y, 130.0f, 28.0f}, "t3k_models_back", "All Tones",
+                           false, palette::white, st.hovered_id == "t3k_models_back", PillIcon::Prev});
+      g.setColour(col(palette::text));
+      g.setFont(fonts.sans(palette::type::value, 600));
+      draw_crisp_text(g, st.t3k_selected_tone_title + "  (" + juce::String(static_cast<int>(st.t3k_models.size())) + " captures)",
+                      {r.x + 158.0f, content_y, r.w - 174.0f, 28.0f}, juce::Justification::centredLeft);
+
+      const float list_y = content_y + 38.0f;
+      const float row_h = 40.0f;
+      const int max_rows = std::max(1, static_cast<int>((footer_y - list_y - 8.0f) / row_h));
+      for (int i = 0; i < max_rows; ++i)
+      {
+        const int idx = st.t3k_models_scroll + i;
+        if (idx >= static_cast<int>(st.t3k_models.size())) break;
+        const auto& m = st.t3k_models[static_cast<std::size_t>(idx)];
+        const RectF row{r.x + 16.0f, list_y + static_cast<float>(i) * row_h, r.w - 32.0f, row_h - 6.0f};
+        const bool hov = (st.hovered_id == "t3k_model_" + juce::String(i));
+        g.setColour(col(hov ? palette::cardHover : palette::card));
+        g.fillRoundedRectangle(to_juce(row), 9.0f);
+
+        g.setColour(col(accent));
+        g.fillEllipse(row.x + 14.0f, row.cy() - 4.0f, 8.0f, 8.0f);
+
+        g.setColour(col(palette::text));
+        g.setFont(fonts.sans(palette::type::value, 500));
+        draw_crisp_text(g, m.name, {row.x + 32.0f, row.y, row.w - 170.0f, row.h}, juce::Justification::centredLeft);
+
+        g.setColour(col(m.cached_locally ? palette::green : palette::textSub));
+        g.setFont(fonts.sans(palette::type::caption, 600));
+        draw_crisp_text(g, m.cached_locally ? "Load (Cached)" : "Download & Load",
+                        {row.right() - 140.0f, row.y, 126.0f, row.h}, juce::Justification::centredRight);
+      }
+    }
+    else if (st.t3k_tones.empty())
+    {
+      g.setColour(col(palette::textDim));
+      g.setFont(fonts.sans(palette::type::value, 500));
+      const juce::String msg = st.t3k_loading ? "Fetching NAM A2 tones from TONE3000..."
+                                              : (st.t3k_status.isNotEmpty() ? st.t3k_status : "No tones found - try another search or filter.");
+      g.drawText(msg, juce::Rectangle<float>(r.x + 40.0f, content_y + 120.0f, r.w - 80.0f, 40.0f).toNearestInt(),
+                 juce::Justification::centred);
+    }
+    else
+    {
+      // 2-Column x 3-Row horizontal visual cards (6 per page, square thumbnail left + crisp metadata right).
+      const float gap = 12.0f;
+      const float cw = (r.w - 32.0f - gap) * 0.5f;
+      const float ch = 116.0f;
+      for (int i = 0; i < std::min(6, static_cast<int>(st.t3k_tones.size())); ++i)
+      {
+        const auto& t = st.t3k_tones[static_cast<std::size_t>(i)];
+        const int col_i = i % 2;
+        const int row_i = i / 2;
+        const RectF card{r.x + 16.0f + static_cast<float>(col_i) * (cw + gap),
+                         content_y + static_cast<float>(row_i) * (ch + 10.0f), cw, ch};
+        const bool hov = (st.hovered_id == "t3k_card_" + juce::String(i));
+        g.setColour(col(hov ? palette::cardHover : palette::card));
+        g.fillRoundedRectangle(to_juce(card), 12.0f);
+
+        // Left 92x92 rounded thumbnail
+        const RectF tr{card.x + 12.0f, card.y + 12.0f, 92.0f, 92.0f};
+        g.saveState();
+        juce::Path clip;
+        clip.addRoundedRectangle(to_juce(tr), 8.0f);
+        g.reduceClipRegion(clip);
+        g.setColour(col(palette::well));
+        g.fillRect(to_juce(tr));
+        if (const auto it = st.t3k_thumbs.find(t.id); it != st.t3k_thumbs.end() && it->second.isValid())
+        {
+          g.drawImage(it->second, to_juce(tr), juce::RectanglePlacement::fillDestination);
+        }
+        else
+        {
+          if (st.t3k_ir_only) draw_ir_icon(g, tr.cx(), tr.cy(), accent, 1.1f);
+          else draw_nam_icon(g, tr.cx(), tr.cy(), accent, 1.1f);
+        }
+        g.restoreState();
+
+        // Right metadata column
+        const float tx = tr.right() + 14.0f;
+        const float tw = card.right() - tx - 14.0f;
+
+        g.setColour(col(palette::text));
+        g.setFont(fonts.sans(palette::type::value, 600));
+        g.drawFittedText(t.title, juce::Rectangle<float>(tx, card.y + 12.0f, tw, 38.0f).toNearestInt(),
+                         juce::Justification::topLeft, 2, 1.0f);
+
+        // Row 2: Gear label + compact NAM A2 / IR badge pill (no dot separators)
+        const float row2_y = card.y + 54.0f;
+        const auto meta_font = fonts.sans(palette::type::caption, 500);
+        g.setFont(meta_font);
+        g.setColour(col(palette::textSub));
+        const float gear_w = std::min(tw - 74.0f, std::ceil(juce::GlyphArrangement::getStringWidth(meta_font, t.gear_label)) + 2.0f);
+        draw_crisp_text(g, t.gear_label, {tx, row2_y, gear_w, 20.0f}, juce::Justification::centredLeft);
+
+        const bool badge_is_ir = t.platform_label.equalsIgnoreCase("IR");
+        const juce::String badge_txt = badge_is_ir ? "IR" : (t.is_a2 ? "NAM A2" : t.platform_label);
+        const auto badge_font = fonts.sans(11.5f, 600);
+        const float badge_w = std::ceil(juce::GlyphArrangement::getStringWidth(badge_font, badge_txt)) + 14.0f;
+        const RectF badge_r{tx + gear_w + 8.0f, row2_y + 1.0f, badge_w, 18.0f};
+        g.setColour(col(badge_is_ir ? 0xFF152438 : 0xFF2B1618));
+        g.fillRoundedRectangle(to_juce(badge_r), 5.0f);
+        g.setColour(col(badge_is_ir ? 0x553898FF : 0x55FF3B47));
+        g.drawRoundedRectangle(to_juce(badge_r), 5.0f, 1.0f);
+        g.setColour(col(badge_is_ir ? palette::irBlue : palette::namRed));
+        g.setFont(badge_font);
+        draw_crisp_text(g, badge_txt, to_juce(badge_r), juce::Justification::centred);
+
+        // Row 3: @creator + vector Download icon + vector Files icon (no dot separators)
+        const float row3_y = card.y + 82.0f;
+        const float row3_cy = row3_y + 10.0f;
+        const auto sub_font = fonts.sans(palette::type::caption, 500);
+        g.setFont(sub_font);
+        float cx = tx;
+
+        if (t.creator.isNotEmpty())
+        {
+          const juce::String handle = "@" + t.creator;
+          const float handle_w = std::min(tw - 120.0f, std::ceil(juce::GlyphArrangement::getStringWidth(sub_font, handle)) + 2.0f);
+          g.setColour(col(palette::textDim));
+          draw_crisp_text(g, handle, {cx, row3_y, handle_w, 20.0f}, juce::Justification::centredLeft);
+          cx += handle_w + 14.0f;
+        }
+
+        // Download icon (down-arrow into tray)
+        {
+          juce::Path dl;
+          dl.startNewSubPath(cx + 5.5f, row3_cy - 5.0f);
+          dl.lineTo(cx + 5.5f, row3_cy + 1.5f);
+          dl.startNewSubPath(cx + 2.8f, row3_cy - 1.0f);
+          dl.lineTo(cx + 5.5f, row3_cy + 1.8f);
+          dl.lineTo(cx + 8.2f, row3_cy - 1.0f);
+          dl.startNewSubPath(cx + 1.2f, row3_cy + 2.6f);
+          dl.lineTo(cx + 1.2f, row3_cy + 4.8f);
+          dl.lineTo(cx + 9.8f, row3_cy + 4.8f);
+          dl.lineTo(cx + 9.8f, row3_cy + 2.6f);
+          g.setColour(col(palette::textSub));
+          g.strokePath(dl, juce::PathStrokeType(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+          cx += 15.0f;
+
+          char dl_buf[32];
+          if (t.downloads >= 1000)
+            std::snprintf(dl_buf, sizeof(dl_buf), "%.1fK", static_cast<double>(t.downloads) * 0.001);
+          else
+            std::snprintf(dl_buf, sizeof(dl_buf), "%d", t.downloads);
+          const juce::String dl_str(dl_buf);
+          const float dl_w = std::ceil(juce::GlyphArrangement::getStringWidth(sub_font, dl_str)) + 2.0f;
+          g.setColour(col(palette::textDim));
+          draw_crisp_text(g, dl_str, {cx, row3_y, dl_w, 20.0f}, juce::Justification::centredLeft);
+          cx += dl_w + 13.0f;
+        }
+
+        // Files / captures icon (crisp mini folder outline)
+        {
+          juce::Path fl;
+          fl.startNewSubPath(cx + 1.0f, row3_cy - 4.0f);
+          fl.lineTo(cx + 4.4f, row3_cy - 4.0f);
+          fl.lineTo(cx + 5.6f, row3_cy - 2.4f);
+          fl.lineTo(cx + 10.6f, row3_cy - 2.4f);
+          fl.lineTo(cx + 10.6f, row3_cy + 4.4f);
+          fl.lineTo(cx + 1.0f, row3_cy + 4.4f);
+          fl.closeSubPath();
+          g.setColour(col(palette::textSub));
+          g.strokePath(fl, juce::PathStrokeType(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+          cx += 15.5f;
+
+          const juce::String cnt_str(t.models_count);
+          const float cnt_w = std::ceil(juce::GlyphArrangement::getStringWidth(sub_font, cnt_str)) + 4.0f;
+          g.setColour(col(palette::textDim));
+          draw_crisp_text(g, cnt_str, {cx, row3_y, cnt_w, 20.0f}, juce::Justification::centredLeft);
+        }
+      }
+    }
+
+    // Footer: Powered by TONE3000 + Pagination (< Page X / Y >)
+    g.setColour(col(palette::textDim));
+    g.setFont(fonts.sans(palette::type::caption, 500));
+    g.drawText("Powered by TONE3000", juce::Rectangle<float>(r.x + 16.0f, footer_y, 200.0f, 26.0f).toNearestInt(),
+               juce::Justification::centredLeft);
+
+    if (st.t3k_selected_tone_id <= 0)
+    {
+      draw_pill(g, fonts, {{r.right() - 178.0f, footer_y, 28.0f, 26.0f}, "t3k_page_prev", "",
+                           false, palette::white, st.hovered_id == "t3k_page_prev", PillIcon::Prev});
+      g.setColour(col(palette::textSub));
+      g.setFont(fonts.sans(palette::type::caption, 600));
+      draw_crisp_text(g, "Page " + juce::String(st.t3k_page) + " / " + juce::String(std::max(1, st.t3k_total_pages)),
+                      {r.right() - 146.0f, footer_y, 98.0f, 26.0f}, juce::Justification::centred);
+      draw_pill(g, fonts, {{r.right() - 44.0f, footer_y, 28.0f, 26.0f}, "t3k_page_next", "",
+                           false, palette::white, st.hovered_id == "t3k_page_next", PillIcon::Next});
     }
   }
 }

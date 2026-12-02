@@ -15,6 +15,7 @@ struct IrParams
   float hpf_hz = 20.0f;       // 20..500 Hz (<= 20.5 Hz = off)
   float lpf_hz = 20000.0f;    // 2000..20000 Hz (>= 19950 Hz = off)
   float level_db = 0.0f;      // -24..+24 dB
+  bool mute = false;
   bool polarity_invert = false;
   float delay_ms = 0.0f;      // 0.0..5.0 ms fractional phase alignment delay
   float mix = 1.0f;           // 0.0..1.0 dry/wet
