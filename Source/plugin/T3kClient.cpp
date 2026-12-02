@@ -618,6 +618,8 @@ void T3kClient::search_tones_async(const T3kQuery& query, std::function<void(T3k
         url += "&query=" + juce::URL::addEscapeChars(query.search.trim(), true) + "&sort=best-match";
       else if (query.sort == T3kSort::Latest)
         url += "&sort=newest";
+      else if (query.sort == T3kSort::MostDownloaded)
+        url += "&sort=most-downloaded";
     }
 
     const auto gp = gear_param_for(query.gear);
@@ -725,6 +727,11 @@ void T3kClient::search_tones_async(const T3kQuery& query, std::function<void(T3k
             continue;
         }
         card.license = o->hasProperty("license") ? o->getProperty("license").toString() : "T3K";
+        card.description = o->hasProperty("description") ? o->getProperty("description").toString().trim() : "";
+        card.url = o->hasProperty("url") ? o->getProperty("url").toString() : ("https://www.tone3000.com/tones/" + juce::String(card.id));
+        card.favorited = (query.sort == T3kSort::Favorites) ||
+                         (o->hasProperty("is_favorited") && static_cast<bool>(o->getProperty("is_favorited"))) ||
+                         (o->hasProperty("favorited") && static_cast<bool>(o->getProperty("favorited")));
         card.downloads = static_cast<int>(o->getProperty("downloads_count"));
         if (card.downloads == 0) card.downloads = static_cast<int>(o->getProperty("downloads"));
         card.models_count = static_cast<int>(o->getProperty("models_count"));
@@ -903,6 +910,71 @@ T3kPackMeta T3kClient::cached_pack_meta(int tone_id) const
     pack_meta_cache_[tone_id] = meta;
   }
   return meta;
+}
+
+void T3kClient::fetch_tone_detail_async(
+    int tone_id,
+    std::function<void(bool, const juce::String&, const juce::String&)> on_done)
+{
+  enqueue([this, tone_id, cb = std::move(on_done)]()
+  {
+    juce::String bearer;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      bearer = access_token_;
+    }
+    int status = 0;
+    const auto body = http_get_json(juce::String(kApiBase) + "/tones/" + juce::String(tone_id), bearer, status);
+    if (body.isEmpty() || status >= 400)
+    {
+      if (cb) cb(false, {}, {});
+      return;
+    }
+    const auto parsed = juce::JSON::parse(body);
+    const auto* o = parsed.getDynamicObject();
+    if (o && o->hasProperty("data") && o->getProperty("data").getDynamicObject())
+      o = o->getProperty("data").getDynamicObject();
+    juce::String desc = o ? o->getProperty("description").toString().trim() : "";
+    juce::String url = (o && o->hasProperty("url")) ? o->getProperty("url").toString()
+                                                    : ("https://www.tone3000.com/tones/" + juce::String(tone_id));
+    if (cb) cb(true, desc, url);
+  });
+}
+
+void T3kClient::toggle_favorite_async(
+    int tone_id,
+    bool favorite,
+    std::function<void(bool, bool, const juce::String&)> on_done)
+{
+  enqueue([this, tone_id, favorite, cb = std::move(on_done)]()
+  {
+    juce::String bearer;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (token_expires_at_ms_ > 0 && juce::Time::currentTimeMillis() > token_expires_at_ms_ - 30000)
+        refresh_token_locked();
+      bearer = access_token_;
+    }
+    if (bearer.isEmpty())
+    {
+      if (cb) cb(false, !favorite, "Sign in to TONE3000 to favorite tones.");
+      return;
+    }
+
+    const juce::String url_str = juce::String(kApiBase) + "/tones/" + juce::String(tone_id) + "/favorite";
+    const juce::String headers = "Accept: application/json\r\nUser-Agent: NAMEvo/0.2\r\nAuthorization: Bearer " + bearer + "\r\n";
+    int status = 0;
+    juce::URL url(url_str);
+    auto opts = juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+                    .withExtraHeaders(headers)
+                    .withHttpRequestCmd(favorite ? "PUT" : "DELETE")
+                    .withConnectionTimeoutMs(10000)
+                    .withStatusCode(&status);
+    auto stream = url.createInputStream(opts);
+    const bool ok = (status >= 200 && status < 300) || (stream != nullptr && status == 0);
+    if (cb)
+      cb(ok, ok ? favorite : !favorite, ok ? juce::String{} : ("Favorite failed (HTTP " + juce::String(status) + ")"));
+  });
 }
 
 void T3kClient::download_model_async(

@@ -220,6 +220,7 @@ struct EditorViewState
   std::map<int, juce::Image> t3k_thumbs;
   int t3k_selected_tone_id = -1;
   juce::String t3k_selected_tone_title;
+  plugin::T3kToneCard t3k_selected_card{};
   std::vector<plugin::T3kModelItem> t3k_models;
   int t3k_models_scroll = 0;
 
@@ -234,6 +235,8 @@ struct EditorViewState
   bool limiter_enabled = true;
   bool input_muted = false;
   bool output_muted = false;
+  bool meter_mode_db = false;
+  bool matching_lr = false;
   bool gate_enabled = false;
   bool gate_multiband = false;
 

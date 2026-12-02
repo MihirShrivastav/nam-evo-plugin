@@ -116,6 +116,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout NamEvoAudioProcessor::create
   add_float("merge_delay_b_ms", "Path B Align Delay", 0.0f, 5.0f, 0.0f);
   add_float("merge_blend", "A/B Blend", 0.0f, 1.0f, 0.5f);
 
+  // Stereo Output Mixer & Metering Mode.
+  add_float("st_out_lvl_l", "Stereo Output L Level", -24.0f, 24.0f, 0.0f);
+  add_float("st_out_lvl_r", "Stereo Output R Level", -24.0f, 24.0f, 0.0f);
+  add_bool("st_out_mute_l", "Stereo Output L Mute", false);
+  add_bool("st_out_mute_r", "Stereo Output R Mute", false);
+  add_bool("st_out_solo_l", "Stereo Output L Solo", false);
+  add_bool("st_out_solo_r", "Stereo Output R Solo", false);
+  add_float("st_out_width", "Stereo Output Width", 0.0f, 1.5f, 1.0f);
+  add_bool("st_out_inv_r", "Stereo Output R Invert", false);
+  add_choice("meter_mode", "Meter Mode", {"LUFS", "dB"}, 0);
+
   // 4 Rows x 6 Slots (0: Mono/L A, 1: Mono B / R A, 2: Stereo L Split B, 3: Stereo R Split B).
   for (int p = 0; p < core::SignalGraph::kMaxRows; ++p)
   {
@@ -256,6 +267,15 @@ void NamEvoAudioProcessor::cache_param_pointers()
   p_merge_del_b_ = apvts_.getRawParameterValue("merge_delay_b_ms");
   p_merge_blend_ = apvts_.getRawParameterValue("merge_blend");
 
+  p_st_out_lvl_l_ = apvts_.getRawParameterValue("st_out_lvl_l");
+  p_st_out_lvl_r_ = apvts_.getRawParameterValue("st_out_lvl_r");
+  p_st_out_mute_l_ = apvts_.getRawParameterValue("st_out_mute_l");
+  p_st_out_mute_r_ = apvts_.getRawParameterValue("st_out_mute_r");
+  p_st_out_solo_l_ = apvts_.getRawParameterValue("st_out_solo_l");
+  p_st_out_solo_r_ = apvts_.getRawParameterValue("st_out_solo_r");
+  p_st_out_width_ = apvts_.getRawParameterValue("st_out_width");
+  p_st_out_inv_r_ = apvts_.getRawParameterValue("st_out_inv_r");
+
   for (int p = 0; p < core::SignalGraph::kMaxRows; ++p)
   {
     for (int s = 0; s < core::SignalGraph::kMaxBlocksPerPath; ++s)
@@ -339,6 +359,19 @@ void NamEvoAudioProcessor::sync_params_to_engine() noexcept
   cp.manual_input_trim_db = p_in_trim_->load(std::memory_order_relaxed);
   cp.manual_output_trim_db = p_out_trim_->load(std::memory_order_relaxed);
   engine_.set_calibration_params(cp);
+
+  core::StereoOutputParams so{};
+  so.enabled = (p_stereo_input_->load(std::memory_order_relaxed) > 0.5f) ||
+               (static_cast<int>(std::lround(p_split_mode_->load(std::memory_order_relaxed))) == 2);
+  so.level_l_db = p_st_out_lvl_l_->load(std::memory_order_relaxed);
+  so.level_r_db = p_st_out_lvl_r_->load(std::memory_order_relaxed);
+  so.mute_l = p_st_out_mute_l_->load(std::memory_order_relaxed) > 0.5f;
+  so.mute_r = p_st_out_mute_r_->load(std::memory_order_relaxed) > 0.5f;
+  so.solo_l = p_st_out_solo_l_->load(std::memory_order_relaxed) > 0.5f;
+  so.solo_r = p_st_out_solo_r_->load(std::memory_order_relaxed) > 0.5f;
+  so.width = p_st_out_width_->load(std::memory_order_relaxed);
+  so.invert_r = p_st_out_inv_r_->load(std::memory_order_relaxed) > 0.5f;
+  engine_.set_stereo_output_params(so);
   engine_.safety_limiter().set_enabled(p_limiter_on_->load(std::memory_order_relaxed) > 0.5f);
   engine_.safety_limiter().set_ceiling_db(p_limiter_ceil_->load(std::memory_order_relaxed));
 
@@ -721,6 +754,41 @@ void NamEvoAudioProcessor::move_or_swap_slot(int from_row, int from_col, int to_
   sync_params_to_engine();
 }
 
+void NamEvoAudioProcessor::copy_stereo_l_to_r()
+{
+  constexpr const char* kSuffixes[] = {
+    "en", "kind",
+    "nam_byp", "nam_gain", "nam_tight_on", "nam_tight_hz", "nam_eq_pos",
+    "nam_bass", "nam_mid", "nam_treble", "nam_lvl", "nam_mute", "nam_os", "nam_qual",
+    "ir_byp", "ir_hpf", "ir_lpf", "ir_lvl", "ir_mute", "ir_pol", "ir_del", "ir_mix",
+    "gate_byp", "gate_mb", "gate_preset", "gate_raw_key",
+    "gate_thresh", "gate_hyst", "gate_range", "gate_hold", "gate_rel",
+    "gate_mb_red", "gate_mb_t0", "gate_mb_t1", "gate_mb_t2", "gate_mb_t3"
+  };
+
+  for (int c = 0; c < core::SignalGraph::kMaxCols; ++c)
+  {
+    for (const char* suf : kSuffixes)
+    {
+      auto* pa = apvts_.getParameter(slot_param_id(0, c, suf));
+      auto* pb = apvts_.getParameter(slot_param_id(1, c, suf));
+      if (pa && pb)
+        pb->setValueNotifyingHost(pa->getValue());
+    }
+    const auto fp = slot_asset_path(0, c);
+    const bool en = apvts_.getRawParameterValue(slot_param_id(1, c, "en"))->load() > 0.5f;
+    const int k = static_cast<int>(std::lround(apvts_.getRawParameterValue(slot_param_id(1, c, "kind"))->load()));
+    if (!en || fp.isEmpty() || k == 2)
+      clear_slot_asset(1, c);
+    else if (k == 1)
+      load_ir_async(1, c, fp);
+    else
+      load_nam_async(1, c, fp);
+  }
+  mark_preset_dirty();
+  sync_params_to_engine();
+}
+
 void NamEvoAudioProcessor::trigger_auto_phase_align(bool auto_apply)
 {
   {
@@ -762,6 +830,15 @@ void NamEvoAudioProcessor::timerCallback()
   }
 
   engine_.service();
+
+  float match_delta_db = 0.0f;
+  if (engine_.poll_match_lr(match_delta_db))
+  {
+    const float half = std::clamp(match_delta_db * 0.5f, -12.0f, 12.0f);
+    set_param_value(apvts_, "st_out_lvl_l", -half);
+    set_param_value(apvts_, "st_out_lvl_r", half);
+    mark_preset_dirty();
+  }
 
   const int lat = engine_.latency_samples();
   if (lat != last_reported_latency_)

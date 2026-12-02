@@ -17,7 +17,8 @@ enum class T3kSort
 {
   Trending = 0,
   Latest = 1,
-  Favorites = 2
+  Favorites = 2,
+  MostDownloaded = 3
 };
 
 enum class T3kGearFilter
@@ -48,11 +49,14 @@ struct T3kToneCard
   juce::String gear_label;
   juce::String platform_label; // "NAM" or "IR"
   juce::String license;
+  juce::String description;
+  juce::String url;
   juce::String thumbnail_url;
   juce::String age_label;
   int downloads = 0;
   int models_count = 0;
   bool is_a2 = true;
+  bool favorited = false;
 };
 
 struct T3kModelItem
@@ -124,6 +128,8 @@ public:
   // Async API operations (callbacks invoked on background thread; caller posts to message thread or sets dirty flag).
   void search_tones_async(const T3kQuery& query, std::function<void(T3kSearchResult)> on_done);
   void fetch_models_async(int tone_id, bool ir_only, std::function<void(T3kModelsResult)> on_done);
+  void fetch_tone_detail_async(int tone_id, std::function<void(bool ok, const juce::String& description, const juce::String& url)> on_done);
+  void toggle_favorite_async(int tone_id, bool favorite, std::function<void(bool ok, bool is_favorited, const juce::String& error)> on_done);
   void download_model_async(const T3kModelItem& model,
                             std::function<void(bool ok, const juce::File& local_file, const juce::String& error)> on_done);
 
