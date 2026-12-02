@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 
 #include <namturbo/cpu.h>
@@ -16,6 +17,12 @@ void RigEngine::prepare(double sample_rate, int max_block_size)
 
   in_calib_gain_.prepare(sample_rate_, 10.0);
   out_norm_gain_.prepare(sample_rate_, 10.0);
+  st_gain_l_.prepare(sample_rate_, 10.0);
+  st_gain_r_.prepare(sample_rate_, 10.0);
+  st_width_.prepare(sample_rate_, 10.0);
+  st_gain_l_.reset(1.0f);
+  st_gain_r_.reset(1.0f);
+  st_width_.reset(1.0f);
 
   graph_.prepare(sample_rate_, max_block_size_);
   gate_.prepare(sample_rate_);
@@ -63,6 +70,41 @@ void RigEngine::set_calibration_params(const CalibrationParams& params) noexcept
 {
   calib_params_ = params;
   update_calibration_gains();
+}
+
+void RigEngine::set_stereo_output_params(const StereoOutputParams& params) noexcept
+{
+  stereo_out_ = params;
+  if (!stereo_out_.enabled)
+  {
+    st_gain_l_.set_target(1.0f);
+    st_gain_r_.set_target(1.0f);
+    st_width_.set_target(1.0f);
+    return;
+  }
+  const bool any_solo = stereo_out_.solo_l || stereo_out_.solo_r;
+  const bool on_l = !stereo_out_.mute_l && (!any_solo || stereo_out_.solo_l);
+  const bool on_r = !stereo_out_.mute_r && (!any_solo || stereo_out_.solo_r);
+  st_gain_l_.set_target(on_l ? db_to_gain(stereo_out_.level_l_db) : 0.0f);
+  st_gain_r_.set_target(on_r ? db_to_gain(stereo_out_.level_r_db) : 0.0f);
+  st_width_.set_target(std::clamp(stereo_out_.width, 0.0f, 1.5f));
+}
+
+void RigEngine::arm_match_lr() noexcept
+{
+  match_sum_sq_l_ = 0.0;
+  match_sum_sq_r_ = 0.0;
+  match_samples_ = 0;
+  match_lr_ready_.store(false, std::memory_order_relaxed);
+  match_lr_armed_.store(true, std::memory_order_release);
+}
+
+bool RigEngine::poll_match_lr(float& out_delta_db) noexcept
+{
+  if (!match_lr_ready_.exchange(false, std::memory_order_acq_rel))
+    return false;
+  out_delta_db = match_lr_delta_db_.load(std::memory_order_relaxed);
+  return true;
 }
 
 void RigEngine::set_fallback_loudness_lufs(std::optional<double> lufs) noexcept
@@ -138,6 +180,57 @@ void RigEngine::process(const float* in_l, const float* in_r,
 
     // 3. Core signal graph (Series or Parallel Split/Merge + Automatic PDC + Phase Align).
     graph_.process(wl, wr, wl, wr, k);
+
+    // 3b. Stereo Output Mixer (L/R Level, Mute/Solo, 400 ms Auto-Match L/R, Invert R, M/S Width).
+    if (stereo_out_.enabled)
+    {
+      if (match_lr_armed_.load(std::memory_order_acquire))
+      {
+        const int target_samples = std::max(1, static_cast<int>(sample_rate_ * 0.4));
+        for (int i = 0; i < k; ++i)
+        {
+          const double sl = static_cast<double>(wl[i]);
+          const double sr = static_cast<double>(wr[i]);
+          if (sl * sl + sr * sr > 1e-7) // Only accumulate while guitar signal is present
+          {
+            match_sum_sq_l_ += sl * sl;
+            match_sum_sq_r_ += sr * sr;
+            ++match_samples_;
+          }
+        }
+        if (match_samples_ >= target_samples)
+        {
+          const double rms_l = std::sqrt(match_sum_sq_l_ / static_cast<double>(match_samples_) + 1e-12);
+          const double rms_r = std::sqrt(match_sum_sq_r_ / static_cast<double>(match_samples_) + 1e-12);
+          const float delta = std::clamp(static_cast<float>(20.0 * std::log10(rms_l / rms_r)), -18.0f, 18.0f);
+          match_lr_delta_db_.store(delta, std::memory_order_relaxed);
+          match_lr_armed_.store(false, std::memory_order_relaxed);
+          match_lr_ready_.store(true, std::memory_order_release);
+        }
+      }
+
+      const float pol_r = stereo_out_.invert_r ? -1.0f : 1.0f;
+      for (int i = 0; i < k; ++i)
+      {
+        const float gl = st_gain_l_.next();
+        const float gr = st_gain_r_.next() * pol_r;
+        const float w = st_width_.next();
+        const float l = wl[i] * gl;
+        const float r = wr[i] * gr;
+        if (std::abs(w - 1.0f) > 1e-4f)
+        {
+          const float mid = 0.5f * (l + r);
+          const float side = 0.5f * (l - r) * w;
+          wl[i] = mid + side;
+          wr[i] = mid - side;
+        }
+        else
+        {
+          wl[i] = l;
+          wr[i] = r;
+        }
+      }
+    }
 
     // 4. Smart output normalization gain.
     if (out_norm_gain_.is_smoothing())

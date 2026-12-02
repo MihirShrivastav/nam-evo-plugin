@@ -56,6 +56,8 @@ private:
   void open_t3k_browser();
   void trigger_t3k_search(int page = 1);
   void open_t3k_tone(const T3kToneCard& card);
+  void open_t3k_tone_info(const T3kToneCard& card);
+  void toggle_t3k_favorite(int tone_id, bool want_fav);
   void load_t3k_model(const T3kModelItem& model);
   void handle_pill_click(const juce::String& id);
   void open_folder_picker();

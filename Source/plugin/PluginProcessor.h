@@ -64,6 +64,7 @@ public:
   // Direct manipulation on the 2x6 grid (swaps/moves params + loaded model/IR;
   // dragging from Row 0 -> Row 1 auto-splits; emptying Row 1 auto-collapses to Series).
   void move_or_swap_slot(int from_row, int from_col, int to_row, int to_col);
+  void copy_stereo_l_to_r();
 
   // Instant A/B snapshot compare.
   void set_active_ab(int ab_index);
@@ -204,6 +205,15 @@ private:
   std::atomic<float>* p_merge_del_a_ = nullptr;
   std::atomic<float>* p_merge_del_b_ = nullptr;
   std::atomic<float>* p_merge_blend_ = nullptr;
+
+  std::atomic<float>* p_st_out_lvl_l_ = nullptr;
+  std::atomic<float>* p_st_out_lvl_r_ = nullptr;
+  std::atomic<float>* p_st_out_mute_l_ = nullptr;
+  std::atomic<float>* p_st_out_mute_r_ = nullptr;
+  std::atomic<float>* p_st_out_solo_l_ = nullptr;
+  std::atomic<float>* p_st_out_solo_r_ = nullptr;
+  std::atomic<float>* p_st_out_width_ = nullptr;
+  std::atomic<float>* p_st_out_inv_r_ = nullptr;
 
   std::array<std::array<SlotParamPtrs, core::SignalGraph::kMaxBlocksPerPath>, core::SignalGraph::kMaxRows> slot_ptrs_{};
 

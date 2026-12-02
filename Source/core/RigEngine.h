@@ -15,6 +15,19 @@
 
 namespace namevo::core
 {
+struct StereoOutputParams
+{
+  bool enabled = false;
+  float level_l_db = 0.0f;
+  float level_r_db = 0.0f;
+  bool mute_l = false;
+  bool mute_r = false;
+  bool solo_l = false;
+  bool solo_r = false;
+  float width = 1.0f; // 0.0 = Mono, 1.0 = True Stereo, 1.5 = Wide
+  bool invert_r = false;
+};
+
 // Pure C++20, JUCE-free audio engine for NAM Evo.
 // Signal path: Input -> Meter/Tuner -> Input Calib -> SignalGraph -> Output Norm -> SafetyLimiter -> Out Meters.
 class RigEngine
@@ -40,6 +53,10 @@ public:
 
   // Calibration & output normalization controls.
   void set_calibration_params(const CalibrationParams& params) noexcept;
+  void set_stereo_output_params(const StereoOutputParams& params) noexcept;
+  void arm_match_lr() noexcept;
+  [[nodiscard]] bool is_matching_lr() const noexcept { return match_lr_armed_.load(std::memory_order_relaxed); }
+  bool poll_match_lr(float& out_delta_db) noexcept;
   void set_fallback_loudness_lufs(std::optional<double> lufs) noexcept;
   void update_calibration_gains() noexcept;
 
@@ -85,6 +102,18 @@ private:
   ComputedCalibration computed_calib_{};
   SmoothedValue in_calib_gain_;
   SmoothedValue out_norm_gain_;
+  StereoOutputParams stereo_out_{};
+  SmoothedValue st_gain_l_;
+  SmoothedValue st_gain_r_;
+  SmoothedValue st_width_;
+
+  // Lock-free 400 ms RMS L/R auto-match accumulator.
+  std::atomic<bool> match_lr_armed_{false};
+  std::atomic<bool> match_lr_ready_{false};
+  std::atomic<float> match_lr_delta_db_{0.0f};
+  double match_sum_sq_l_ = 0.0;
+  double match_sum_sq_r_ = 0.0;
+  int match_samples_ = 0;
 
   SignalGraph graph_;
   NoiseGate gate_;
