@@ -1,6 +1,6 @@
 # NAM Evo
 
-Guitar and bass amp/cabinet modeling plugin (**VST3** and **Standalone**) built on [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) (`v1.2.0`), an AVX2/FMA runtime for Neural Amp Modeler (NAM) A2 models.
+Guitar and bass amp/cabinet modeling plugin (**VST3** and **Standalone**) built on [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) (`v1.2.1`), an AVX2/FMA runtime for Neural Amp Modeler (NAM) A2 models.
 
 ## Overview
 
@@ -10,7 +10,7 @@ The DSP engine (`Source/core/`) is pure C++20 with no JUCE dependency, linking o
 
 ## Download & Install
 
-Prebuilt Windows x64 binaries are published on the [Releases](https://github.com/MihirShrivastav/nam-turbo-plugin/releases/latest) page (statically linked against the MSVC runtime — no Visual C++ Redistributable required):
+Prebuilt Windows x64 binaries are published on the [Releases](https://github.com/MihirShrivastav/nam-evo-plugin/releases/latest) page (statically linked against the MSVC runtime — no Visual C++ Redistributable required):
 
 | Package | Contents | Install |
 |---|---|---|
@@ -24,7 +24,7 @@ Prebuilt Windows x64 binaries are published on the [Releases](https://github.com
 
 - **TONE3000 Cloud Integration.** Built-in visual browser powered by the TONE3000 API v1 with 1-click OAuth 2.0 + PKCE sign-in, cached thumbnails, multi-page search, **Trending / Top (Most Downloaded) / Latest / Favorites** sorting, gear-type filtering, hover **Favorite** & **Pack Info** (with creator descriptions), and `< >` stepping through captures inside multi-capture packs.
 - **Unified Full-Canvas Browser (`Local Files` ↔ `TONE3000`).** Every NAM and IR block features a tactile **Active Model Card** displaying source (`Local` / `TONE3000`), gear type icon, capture name, pack title, and `@creator`. Clicking the card opens a block-scoped full-canvas browser with a 2-pane **Local Files** folder tree on the left and live search + file list on the right, plus a 1-click header toggle to **TONE3000**.
-- **NAM Block (`namturbo` v1.2.0).** Loads NAM A2 models (A2-Full and A2-Lite, plain or slimmable) asynchronously on a background worker thread with gapless cross-faded swaps. Supports live **1x / 2x / 4x** phase-interleaved oversampling, **Full / Lite / Auto** quality modes, pre-amp Tight HPF, a 3-band EQ (Post default, toggleable to Pre), and click-free per-block **Mute** on the Level card.
+- **NAM Block (`namturbo` v1.2.1).** Loads NAM A2 models (A2-Full and A2-Lite, plain or slimmable) asynchronously on a background worker thread with gapless cross-faded swaps. Supports live **1x / 2x / 4x** phase-interleaved oversampling, **Full / Lite / Auto** quality modes, pre-amp Tight HPF, a 3-band EQ (Post default, toggleable to Pre), and click-free per-block **Mute** on the Level card.
 - **IR Block.** Zero-latency partitioned FFT cabinet impulse response convolver (`.wav`), with High-Pass and Low-Pass filters, Polarity Invert (`Ø`), `0–5 ms` micro-delay, Wet/Dry Mix, Level, and click-free per-block **Mute**.
 - **Gate Block.** Placeable anywhere in the chain with **DI Key** sidechaining (keys off the clean pre-amp DI even when placed post-amp). Includes a 2-knob **Simple** mode (`Threshold`, `Release`, `Tight | Natural` feel) that clamps closed output to exact `+0.0f` to engage `namturbo`'s idle silence fast-path, plus a 4-band phase-compensated LR4 **Multiband** denoiser with **Learn Noise Floor**.
 - **Modular Signal Chain & Stereo Output Mixer.**
