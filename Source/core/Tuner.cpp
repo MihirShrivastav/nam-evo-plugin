@@ -107,8 +107,19 @@ TunerResult Tuner::analyze() const
     ++freq_hist_count_;
 
   std::array<float, 5> sorted = freq_hist_;
-  std::sort(sorted.begin(), sorted.begin() + freq_hist_count_);
-  const float med_freq = sorted[static_cast<std::size_t>(freq_hist_count_ / 2)];
+  const int n = std::clamp(freq_hist_count_, 1, static_cast<int>(sorted.size()));
+  for (int i = 1; i < n; ++i)
+  {
+    const float key = sorted[static_cast<std::size_t>(i)];
+    int j = i - 1;
+    while (j >= 0 && sorted[static_cast<std::size_t>(j)] > key)
+    {
+      sorted[static_cast<std::size_t>(j + 1)] = sorted[static_cast<std::size_t>(j)];
+      --j;
+    }
+    sorted[static_cast<std::size_t>(j + 1)] = key;
+  }
+  const float med_freq = sorted[static_cast<std::size_t>(n / 2)];
 
   const double ref_a4 = std::clamp(static_cast<double>(a4), 415.0, 465.0);
   const double midi_exact = 69.0 + 12.0 * std::log2(static_cast<double>(med_freq) / ref_a4);
