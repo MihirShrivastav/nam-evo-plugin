@@ -261,6 +261,20 @@ void Painter::draw_glyph(juce::Graphics& g, PillIcon icon, float cx, float cy, u
                   juce::RectanglePlacement::centred);
     }
   }
+  else if (icon == PillIcon::Settings)
+  {
+    // Crisp 8-tooth vector gear icon.
+    g.drawEllipse(cx - 2.6f, cy - 2.6f, 5.2f, 5.2f, 1.45f);
+    g.drawEllipse(cx - 5.2f, cy - 5.2f, 10.4f, 10.4f, 1.35f);
+    constexpr float kTwoPi = 6.28318530718f;
+    for (int i = 0; i < 8; ++i)
+    {
+      const float a = static_cast<float>(i) * (kTwoPi / 8.0f);
+      const float ca = std::cos(a);
+      const float sa = std::sin(a);
+      g.drawLine(cx + ca * 5.1f, cy + sa * 5.1f, cx + ca * 7.2f, cy + sa * 7.2f, 1.7f);
+    }
+  }
 }
 
 void Painter::paint_all(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st)
@@ -275,6 +289,72 @@ void Painter::paint_all(juce::Graphics& g, const Fonts& fonts, const EditorViewS
 
   if (st.open_overlay != OverlayKind::None)
     paint_overlay(g, fonts, st);
+
+  // Custom hardware-styled right-click / dropdown menu on top of everything.
+  if (st.ctx_menu_open && !st.ctx_menu_items.empty())
+  {
+    const auto r = st.ctx_menu_rect;
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.fillRoundedRectangle(r.x + 2.0f, r.y + 4.0f, r.w, r.h, 10.0f);
+
+    g.setColour(col(0xFF141414));
+    g.fillRoundedRectangle(to_juce(r), 10.0f);
+    g.setColour(col(0xFF2E2E2E));
+    g.drawRoundedRectangle(to_juce(r), 10.0f, 1.0f);
+
+    constexpr float kPad = 6.0f;
+    constexpr float kRowH = 28.0f;
+    const int total = static_cast<int>(st.ctx_menu_items.size());
+    const int visible = std::min(total, std::max(1, st.ctx_menu_max_visible));
+    const int scroll = std::clamp(st.ctx_menu_scroll, 0, std::max(0, total - visible));
+
+    for (int vi = 0; vi < visible; ++vi)
+    {
+      const int idx = scroll + vi;
+      const auto& item = st.ctx_menu_items[static_cast<std::size_t>(idx)];
+      const RectF row{r.x + kPad, r.y + kPad + static_cast<float>(vi) * kRowH, r.w - kPad * 2.0f, kRowH};
+      const bool hov = (idx == st.ctx_menu_hover_idx) && item.enabled;
+      if (hov)
+      {
+        g.setColour(item.destructive ? col(palette::namRed).withAlpha(0.18f) : col(0xFF232323));
+        g.fillRoundedRectangle(to_juce(row), 6.0f);
+      }
+      const uint32_t tc = !item.enabled ? palette::textDim
+                                        : (item.destructive ? palette::namRed : palette::text);
+      const bool has_right = item.right_label.isNotEmpty();
+      const float left_inset = item.checked ? 20.0f : 10.0f;
+      const float right_reserve = has_right ? 72.0f : 24.0f;
+
+      if (item.checked)
+      {
+        g.setColour(col(palette::green));
+        g.fillEllipse(row.x + 8.0f, row.cy() - 2.8f, 5.6f, 5.6f);
+      }
+
+      g.setColour(col(tc));
+      g.setFont(fonts.sans(palette::type::caption, (item.destructive || item.checked) ? 600 : 500));
+      draw_crisp_text(g, item.label, {row.x + left_inset, row.y, std::max(40.0f, row.w - left_inset - right_reserve), row.h},
+                      juce::Justification::centredLeft);
+
+      if (has_right)
+      {
+        g.setColour(col(palette::textSub));
+        g.setFont(fonts.mono(11.0f, false));
+        draw_crisp_text(g, item.right_label, {row.right() - 68.0f, row.y, 60.0f, row.h}, juce::Justification::centredRight);
+      }
+    }
+
+    // Subtle scroll indicator bar on right edge when menu is scrollable.
+    if (total > visible)
+    {
+      const float track_h = r.h - kPad * 2.0f;
+      const float thumb_h = std::max(18.0f, track_h * (static_cast<float>(visible) / static_cast<float>(total)));
+      const float max_s = static_cast<float>(std::max(1, total - visible));
+      const float thumb_y = r.y + kPad + (track_h - thumb_h) * (static_cast<float>(scroll) / max_s);
+      g.setColour(col(0xFF3E3E3E));
+      g.fillRoundedRectangle(r.right() - 4.0f, thumb_y, 2.5f, thumb_h, 1.25f);
+    }
+  }
 }
 
 void Painter::draw_pill(juce::Graphics& g, const Fonts& fonts, const PillView& p, bool mono)
@@ -537,21 +617,22 @@ void Painter::paint_top_bar(juce::Graphics& g, const Fonts& fonts, const EditorV
   }
 
   // Center slim horizontal IN / OUT stereo meters + Single Master Mute right after meters.
+  const bool sa = st.is_standalone;
   const float in_pk = std::max(st.in_meter.peak_l_db, st.in_meter.peak_r_db);
   const float out_pk = st.output_muted ? -120.0f : std::max(st.out_meter.true_peak_l_db, st.out_meter.true_peak_r_db);
-  draw_h_meter(g, fonts, Layout::topInMeterRect(),  "IN",  in_pk,  st.in_meter.clipped);
-  draw_h_meter(g, fonts, Layout::topOutMeterRect(), "OUT", out_pk, !st.output_muted && st.out_meter.clipped);
-  draw_pill(g, fonts, {Layout::topMuteRect(), "top_mute", "", st.output_muted, palette::namRed,
+  draw_h_meter(g, fonts, Layout::topInMeterRect(sa),  "IN",  in_pk,  st.in_meter.clipped);
+  draw_h_meter(g, fonts, Layout::topOutMeterRect(sa), "OUT", out_pk, !st.output_muted && st.out_meter.clipped);
+  draw_pill(g, fonts, {Layout::topMuteRect(sa), "top_mute", "", st.output_muted, palette::namRed,
                        st.hovered_id == "top_mute", st.output_muted ? PillIcon::SpeakerMuted : PillIcon::SpeakerOn});
 
-  // Right Tuner button + compact LUFS & CPU pills.
-  draw_pill(g, fonts, {Layout::tunerPillRect(), "top_tuner", "",
+  // Right Tuner button + compact LUFS/dB & CPU pills (+ Standalone Audio Settings gear).
+  draw_pill(g, fonts, {Layout::tunerPillRect(sa), "top_tuner", "",
                        st.open_overlay == OverlayKind::Tuner, palette::white, st.hovered_id == "top_tuner", PillIcon::Tuner});
 
   char lufs_buf[32];
   if (st.meter_mode_db)
   {
-    const float tp = st.output_muted ? -120.0f : std::max(st.out_meter.true_peak_l_db, st.out_meter.true_peak_r_db);
+    const float tp = st.output_muted ? -120.0f : st.display_top_db;
     if (tp > -99.0f)
       std::snprintf(lufs_buf, sizeof(lufs_buf), "%.1f dB", static_cast<double>(tp));
     else
@@ -564,13 +645,19 @@ void Painter::paint_top_bar(juce::Graphics& g, const Fonts& fonts, const EditorV
     else
       std::snprintf(lufs_buf, sizeof(lufs_buf), "-- LUFS");
   }
-  draw_pill(g, fonts, {Layout::lufsPillRect(), "top_lufs", lufs_buf,
+  draw_pill(g, fonts, {Layout::lufsPillRect(sa), "top_lufs", lufs_buf,
                        st.selected_target == InspectorTarget::OutputCalib, palette::white, st.hovered_id == "top_lufs"}, true);
 
   char cpu_buf[32];
   std::snprintf(cpu_buf, sizeof(cpu_buf), "%.1f%%", st.resource.cpu_pct_p50);
-  draw_pill(g, fonts, {Layout::cpuPillRect(), "top_cpu", cpu_buf,
+  draw_pill(g, fonts, {Layout::cpuPillRect(sa), "top_cpu", cpu_buf,
                        st.open_overlay == OverlayKind::CpuMonitor, palette::white, st.hovered_id == "top_cpu", PillIcon::Cpu}, true);
+
+  if (sa)
+  {
+    draw_pill(g, fonts, {Layout::settingsPillRect(), "top_settings", "",
+                         false, palette::white, st.hovered_id == "top_settings", PillIcon::Settings});
+  }
 }
 
 void Painter::paint_signal_chain(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st)
@@ -876,9 +963,22 @@ void Painter::paint_signal_chain(juce::Graphics& g, const Fonts& fonts, const Ed
     }
   }
 
-  // 6. Floating drag ghost.
+  // 6. Drag-to-delete drop zone + floating drag ghost.
   if (st.dragging_block && st.drag_src_row >= 0 && st.drag_src_col >= 0)
   {
+    const auto dz = Layout::dragDeleteZoneRect();
+    const bool over_del = st.drag_over_delete;
+    g.setColour(over_del ? col(palette::namRed).withAlpha(0.20f) : col(palette::card));
+    g.fillRoundedRectangle(to_juce(dz), 10.0f);
+    g.setColour(over_del ? col(palette::namRed) : col(0xFF333333));
+    g.drawRoundedRectangle(to_juce(dz), 10.0f, over_del ? 1.5f : 1.0f);
+    const uint32_t del_col = over_del ? palette::namRed : palette::textSub;
+    draw_glyph(g, PillIcon::Trash, dz.x + 28.0f, dz.cy(), del_col);
+    g.setColour(col(del_col));
+    g.setFont(fonts.sans(palette::type::caption, 600));
+    draw_crisp_text(g, over_del ? "Release to Delete Block" : "Drop Here to Delete",
+                    {dz.x + 42.0f, dz.y, dz.w - 50.0f, dz.h}, juce::Justification::centredLeft);
+
     const auto& card = st.slots[static_cast<std::size_t>(st.drag_src_row)][static_cast<std::size_t>(st.drag_src_col)];
     const uint32_t accent = (card.kind == core::BlockKind::Nam)
                                 ? palette::namRed
@@ -1121,14 +1221,31 @@ void Painter::paint_inspector(juce::Graphics& g, const Fonts& fonts, const Edito
     g.setColour(col(palette::green));
     g.fillRoundedRectangle(prog.x, prog.y, prog.w * st.gate_tel.learn_progress, prog.h, 3.0f);
   }
+  else if (st.selected_target == InspectorTarget::InputGate)
+  {
+    const float info_y = hdr.y + 96.0f;
+    g.setColour(col(palette::textSub));
+    g.setFont(fonts.sans(11.5f, 600));
+    draw_crisp_text(g, "Input Calibration (Hi-Z)",
+                    {hdr.x + 2.0f, info_y, hdr.w - 4.0f, 16.0f}, juce::Justification::centredLeft);
+
+    juce::AttributedString desc;
+    desc.setWordWrap(juce::AttributedString::byWord);
+    desc.setLineSpacing(2.0f);
+    desc.append("Matches your audio interface to each NAM capture's reference level so amps hit with authentic gain. "
+                "Pick your interface above (or dial its max dBu) and keep your Hi-Z input gain knob at 0.",
+                fonts.sans(11.0f, 500), col(palette::textDim));
+    juce::TextLayout tl;
+    tl.createLayout(desc, hdr.w - 4.0f);
+    tl.draw(g, juce::Rectangle<float>(hdr.x + 2.0f, info_y + 18.0f, hdr.w - 4.0f, hdr.bottom() - (info_y + 18.0f)));
+  }
   else if (st.selected_target == InspectorTarget::OutputCalib)
   {
     // 3 crisp metric tiles on Tier 2: LUFS (Momentary / Short-Term / Integrated) or dB (Peak L / Peak R / RMS).
     const float tile_w = (hdr.w - 16.0f) / 3.0f;
     const float tile_y = hdr.y + 50.0f;
-    const float avg_rms = 0.5f * (st.out_meter.rms_l_db + st.out_meter.rms_r_db);
     const std::array<float, 3> vals = st.meter_mode_db
-                                          ? std::array<float, 3>{st.out_meter.peak_l_db, st.out_meter.peak_r_db, avg_rms}
+                                          ? std::array<float, 3>{st.display_peak_l_db, st.display_peak_r_db, st.display_rms_db}
                                           : std::array<float, 3>{st.lufs.momentary_lufs, st.lufs.short_term_lufs, st.lufs.integrated_lufs};
     const std::array<const char*, 3> caps = st.meter_mode_db
                                                 ? std::array<const char*, 3>{"Peak L", "Peak R", "RMS"}
@@ -1237,13 +1354,34 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
         }
 
         const float indent = static_cast<float>(std::min(f.depth, 4)) * 14.0f;
-        draw_glyph(g, PillIcon::Folder, row.x + 15.0f + indent, row.cy(),
+        if (f.has_children)
+        {
+          const float cx = row.x + 11.0f + indent;
+          const float cy = row.cy();
+          juce::Path chev;
+          if (f.expanded)
+          {
+            chev.startNewSubPath(cx - 3.5f, cy - 1.8f);
+            chev.lineTo(cx, cy + 2.2f);
+            chev.lineTo(cx + 3.5f, cy - 1.8f);
+          }
+          else
+          {
+            chev.startNewSubPath(cx - 1.8f, cy - 3.5f);
+            chev.lineTo(cx + 2.2f, cy);
+            chev.lineTo(cx - 1.8f, cy + 3.5f);
+          }
+          g.setColour(col(f.is_selected ? palette::text : palette::textDim));
+          g.strokePath(chev, juce::PathStrokeType(1.4f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+        }
+
+        draw_glyph(g, PillIcon::Folder, row.x + 27.0f + indent, row.cy(),
                    f.is_selected ? palette::text : palette::textSub);
 
         const float right_reserve = f.is_root ? 58.0f : 38.0f;
         g.setColour(col(f.is_selected ? palette::text : palette::textSub));
         g.setFont(fonts.sans(palette::type::control, f.is_selected ? 600 : 500));
-        draw_crisp_text(g, f.name, {row.x + 30.0f + indent, row.y, std::max(40.0f, row.w - 30.0f - indent - right_reserve), row.h},
+        draw_crisp_text(g, f.name, {row.x + 42.0f + indent, row.y, std::max(40.0f, row.w - 42.0f - indent - right_reserve), row.h},
                         juce::Justification::centredLeft);
 
         g.setColour(col(palette::textDim));
@@ -1372,41 +1510,108 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
     const auto r = Layout::tunerSheetRect();
     g.setColour(col(palette::overlayBg));
     g.fillRoundedRectangle(to_juce(r), 14.0f);
+    g.setColour(col(0xFF282828));
+    g.drawRoundedRectangle(to_juce(r), 14.0f, 1.0f);
 
     g.setColour(col(palette::textSub));
     g.setFont(fonts.sans(12.0f, 600));
-    g.drawText("TUNER  (A4 = 440 Hz)", juce::Rectangle<float>(r.x + 18.0f, r.y + 14.0f, 200.0f, 20.0f).toNearestInt(),
+    g.drawText("TUNER", juce::Rectangle<float>(r.x + 20.0f, r.y + 14.0f, 120.0f, 20.0f).toNearestInt(),
                juce::Justification::centredLeft);
+    g.setColour(col(palette::textDim));
+    g.setFont(fonts.mono(11.0f, false));
+    g.drawText("A4 = 440 Hz", juce::Rectangle<float>(r.right() - 120.0f, r.y + 14.0f, 100.0f, 20.0f).toNearestInt(),
+               juce::Justification::centredRight);
 
-    const bool in_tune = st.tuner.valid && std::abs(st.tuner.cents) <= 3.0f;
+    const bool valid = st.tuner.valid;
+    const bool in_tune = valid && std::abs(st.tuner.cents) <= 3.0f;
+    const bool is_flat = valid && st.tuner.cents < -3.0f;
+    const bool is_sharp = valid && st.tuner.cents > 3.0f;
+
+    // Large center note readout with crisp directional flat/sharp chevrons.
+    const float note_cy = r.y + 76.0f;
+    g.setFont(fonts.sans(56.0f, 600));
     g.setColour(col(in_tune ? palette::green : palette::text));
-    g.setFont(fonts.sans(42.0f, 600));
-    const juce::String note_str = st.tuner.valid ? (juce::String(st.tuner.note_name) + juce::String(st.tuner.octave)) : "--";
-    g.drawText(note_str, juce::Rectangle<float>(r.x, r.y + 38.0f, r.w, 50.0f).toNearestInt(),
+    const juce::String note_str = valid ? (juce::String(st.tuner.note_name) + juce::String(st.tuner.octave)) : "--";
+    g.drawText(note_str, juce::Rectangle<float>(r.cx() - 80.0f, note_cy - 34.0f, 160.0f, 68.0f).toNearestInt(),
                juce::Justification::centred);
 
-    const RectF bar{r.x + 26.0f, r.y + 106.0f, r.w - 52.0f, 8.0f};
+    // Left (flat -> tune up) & Right (sharp -> tune down) target chevrons.
+    auto draw_chevron = [&](float x, float y, bool point_right, uint32_t c)
+    {
+      juce::Path p;
+      const float dir = point_right ? 1.0f : -1.0f;
+      p.startNewSubPath(x - dir * 5.0f, y - 9.0f);
+      p.lineTo(x + dir * 5.0f, y);
+      p.lineTo(x - dir * 5.0f, y + 9.0f);
+      g.setColour(col(c));
+      g.strokePath(p, juce::PathStrokeType(2.4f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+    };
+    draw_chevron(r.cx() - 96.0f, note_cy, true,  in_tune ? palette::green : (is_flat  ? palette::namRed : 0xFF2B2B2B));
+    draw_chevron(r.cx() + 96.0f, note_cy, false, in_tune ? palette::green : (is_sharp ? palette::namRed : 0xFF2B2B2B));
+
+    // Wide cent meter with highlighted green center lock zone (+/- 3 cents) and scale ticks.
+    const RectF bar{r.x + 28.0f, r.y + 136.0f, r.w - 56.0f, 14.0f};
     g.setColour(col(palette::trackBg));
-    g.fillRoundedRectangle(to_juce(bar), 4.0f);
-    g.setColour(col(palette::textSub));
-    g.fillRect(bar.cx() - 1.0f, bar.y - 3.0f, 2.0f, bar.h + 6.0f);
-    if (st.tuner.valid)
+    g.fillRoundedRectangle(to_juce(bar), 7.0f);
+
+    // Center lock zone (+/- 3 cents = 6% of bar width).
+    const float lock_w = bar.w * 0.06f;
+    const RectF lock_r{bar.cx() - lock_w * 0.5f, bar.y, lock_w, bar.h};
+    g.setColour(col(palette::green).withAlpha(in_tune ? 0.35f : 0.14f));
+    g.fillRoundedRectangle(to_juce(lock_r), 3.0f);
+
+    // Scale tick marks (-50, -25, -10, 0, +10, +25, +50).
+    constexpr float kTicks[] = {-50.0f, -25.0f, -10.0f, 0.0f, 10.0f, 25.0f, 50.0f};
+    for (float ct : kTicks)
+    {
+      const float tx = bar.x + ((ct + 50.0f) / 100.0f) * bar.w;
+      const bool is_zero = (ct == 0.0f);
+      g.setColour(col(is_zero ? (in_tune ? palette::green : palette::text) : 0xFF3E3E3E));
+      g.fillRect(tx - (is_zero ? 1.25f : 0.5f), bar.y - (is_zero ? 5.0f : 3.0f),
+                 is_zero ? 2.5f : 1.0f, bar.h + (is_zero ? 10.0f : 6.0f));
+    }
+
+    if (valid)
     {
       const float norm = std::clamp((st.tuner.cents + 50.0f) / 100.0f, 0.0f, 1.0f);
       const float px = bar.x + norm * bar.w;
-      g.setColour(col(in_tune ? palette::green : palette::namRed));
-      g.fillEllipse(px - 5.5f, bar.cy() - 5.5f, 11.0f, 11.0f);
+      const uint32_t ind_col = in_tune ? palette::green : (std::abs(st.tuner.cents) <= 10.0f ? palette::gold : palette::namRed);
+
+      // Directional fill from center to current pitch.
+      const float fx = std::min(bar.cx(), px);
+      const float fw = std::abs(px - bar.cx());
+      if (fw > 1.0f)
+      {
+        g.setColour(col(ind_col).withAlpha(0.32f));
+        g.fillRoundedRectangle(fx, bar.y + 2.0f, fw, bar.h - 4.0f, 3.0f);
+      }
+
+      // Crisp indicator pill + subtle glow when locked in tune.
+      if (in_tune)
+      {
+        g.setColour(col(palette::green).withAlpha(0.28f));
+        g.fillRoundedRectangle(px - 10.0f, bar.y - 5.0f, 20.0f, bar.h + 10.0f, 6.0f);
+      }
+      g.setColour(col(ind_col));
+      g.fillRoundedRectangle(px - 4.0f, bar.y - 3.0f, 8.0f, bar.h + 6.0f, 4.0f);
     }
 
-    char hz_buf[48];
-    if (st.tuner.valid)
-      std::snprintf(hz_buf, sizeof(hz_buf), "%.2f Hz  |  %+.1f cents",
-                    static_cast<double>(st.tuner.freq_hz), static_cast<double>(st.tuner.cents));
+    // Scale labels (-50 / 0 / +50) and live Hz + cents status.
+    g.setColour(col(palette::textDim));
+    g.setFont(fonts.mono(10.0f, false));
+    g.drawText("-50", juce::Rectangle<float>(bar.x, bar.bottom() + 4.0f, 36.0f, 14.0f).toNearestInt(), juce::Justification::centredLeft);
+    g.drawText("+50", juce::Rectangle<float>(bar.right() - 36.0f, bar.bottom() + 4.0f, 36.0f, 14.0f).toNearestInt(), juce::Justification::centredRight);
+
+    char hz_buf[64];
+    if (valid)
+      std::snprintf(hz_buf, sizeof(hz_buf), "%.2f Hz   |   %+.1f cents%s",
+                    static_cast<double>(st.tuner.freq_hz), static_cast<double>(st.tuner.cents),
+                    in_tune ? "   |   IN TUNE" : "");
     else
-      std::snprintf(hz_buf, sizeof(hz_buf), "Play a note...");
-    g.setColour(col(palette::textSub));
-    g.setFont(fonts.mono(11.0f, false));
-    g.drawText(hz_buf, juce::Rectangle<float>(r.x, r.y + 132.0f, r.w, 22.0f).toNearestInt(),
+      std::snprintf(hz_buf, sizeof(hz_buf), "Play a single note...");
+    g.setColour(col(in_tune ? palette::green : palette::textSub));
+    g.setFont(fonts.mono(12.0f, in_tune));
+    g.drawText(hz_buf, juce::Rectangle<float>(r.x + 16.0f, r.bottom() - 34.0f, r.w - 32.0f, 22.0f).toNearestInt(),
                juce::Justification::centred);
   }
   else if (st.open_overlay == OverlayKind::CpuMonitor)

@@ -22,6 +22,22 @@ void Tuner::reset() noexcept
 {
   ring_.fill(0.0f);
   write_pos_.store(0, std::memory_order_release);
+  reset_smoothing();
+}
+
+void Tuner::reset_smoothing() const noexcept
+{
+  freq_hist_.fill(0.0f);
+  freq_hist_count_ = 0;
+  freq_hist_idx_ = 0;
+  has_lock_ = false;
+  locked_midi_ = 0;
+  candidate_midi_ = 0;
+  candidate_frames_ = 0;
+  smooth_freq_ = 0.0f;
+  smooth_cents_ = 0.0f;
+  smooth_clarity_ = 0.0f;
+  hold_frames_ = 0;
 }
 
 void Tuner::push(const float* mono_in, int n) noexcept
@@ -43,8 +59,8 @@ TunerResult Tuner::analyze() const
   if (!enabled_.load(std::memory_order_relaxed))
     return {};
 
-  // Snapshot the latest 2048 samples from the ring.
-  constexpr int kWin = 2048;
+  // Snapshot the latest 4096 samples from the ring (~85 ms @ 48 kHz for rock-solid low-E/drop-A lock).
+  constexpr int kWin = 4096;
   std::array<float, kWin> buf{};
   const int end = write_pos_.load(std::memory_order_acquire);
   int pos = (end - kWin) & kMask;
@@ -54,7 +70,99 @@ TunerResult Tuner::analyze() const
     pos = (pos + 1) & kMask;
   }
 
-  return analyze_buffer(buf.data(), kWin, sample_rate_, a4_hz_.load(std::memory_order_relaxed));
+  const float a4 = a4_hz_.load(std::memory_order_relaxed);
+  const TunerResult raw = analyze_buffer(buf.data(), kWin, sample_rate_, a4);
+
+  auto make_result = [&](int midi, float freq, float cents, float clarity) -> TunerResult
+  {
+    TunerResult out{};
+    int note_idx = midi % 12;
+    if (note_idx < 0)
+      note_idx += 12;
+    out.valid = true;
+    out.freq_hz = freq;
+    out.midi_note = midi;
+    out.note_name = kNoteNames[note_idx];
+    out.octave = (midi / 12) - 1;
+    out.cents = cents;
+    out.clarity = clarity;
+    return out;
+  };
+
+  if (!raw.valid)
+  {
+    if (has_lock_ && hold_frames_ > 0)
+    {
+      --hold_frames_;
+      return make_result(locked_midi_, smooth_freq_, smooth_cents_, smooth_clarity_);
+    }
+    reset_smoothing();
+    return {};
+  }
+
+  // Reject single-frame octave jumps or pick-attack spikes via 5-frame median filter on frequency.
+  freq_hist_[static_cast<std::size_t>(freq_hist_idx_)] = raw.freq_hz;
+  freq_hist_idx_ = (freq_hist_idx_ + 1) % static_cast<int>(freq_hist_.size());
+  if (freq_hist_count_ < static_cast<int>(freq_hist_.size()))
+    ++freq_hist_count_;
+
+  std::array<float, 5> sorted = freq_hist_;
+  std::sort(sorted.begin(), sorted.begin() + freq_hist_count_);
+  const float med_freq = sorted[static_cast<std::size_t>(freq_hist_count_ / 2)];
+
+  const double ref_a4 = std::clamp(static_cast<double>(a4), 415.0, 465.0);
+  const double midi_exact = 69.0 + 12.0 * std::log2(static_cast<double>(med_freq) / ref_a4);
+  const int med_midi = static_cast<int>(std::llround(midi_exact));
+
+  // Note-change hysteresis: require 3 consistent frames (or very high clarity) before switching locked note.
+  bool switched_note = false;
+  if (!has_lock_)
+  {
+    has_lock_ = true;
+    locked_midi_ = med_midi;
+    candidate_midi_ = med_midi;
+    candidate_frames_ = 0;
+    switched_note = true;
+  }
+  else if (med_midi != locked_midi_)
+  {
+    if (med_midi == candidate_midi_)
+      ++candidate_frames_;
+    else
+    {
+      candidate_midi_ = med_midi;
+      candidate_frames_ = 1;
+    }
+    if (candidate_frames_ >= 3 || (raw.clarity > 0.94f && candidate_frames_ >= 2))
+    {
+      locked_midi_ = med_midi;
+      candidate_frames_ = 0;
+      switched_note = true;
+    }
+  }
+  else
+  {
+    candidate_frames_ = 0;
+  }
+
+  const float target_cents = std::clamp(static_cast<float>((midi_exact - static_cast<double>(locked_midi_)) * 100.0), -50.0f, 50.0f);
+  if (switched_note)
+  {
+    smooth_freq_ = med_freq;
+    smooth_cents_ = target_cents;
+    smooth_clarity_ = raw.clarity;
+  }
+  else
+  {
+    // Calm, jitter-free needle glide (~120 ms time constant at 60 Hz).
+    constexpr float kAlpha = 0.16f;
+    smooth_freq_ += kAlpha * (med_freq - smooth_freq_);
+    smooth_cents_ += kAlpha * (target_cents - smooth_cents_);
+    smooth_clarity_ += kAlpha * (raw.clarity - smooth_clarity_);
+  }
+
+  hold_frames_ = 24; // ~400 ms hold at 60 Hz after string decays
+  return make_result(locked_midi_, smooth_freq_, smooth_cents_, smooth_clarity_);
 }
 
 TunerResult Tuner::analyze_buffer(const float* samples, int count, double sample_rate, float a4_hz)
@@ -63,12 +171,12 @@ TunerResult Tuner::analyze_buffer(const float* samples, int count, double sample
   if (!samples || count < 512 || sample_rate <= 0.0)
     return res;
 
-  // Reject silence / very weak noise floor (< -55 dBFS RMS).
+  // Reject silence / weak noise floor (< -50 dBFS RMS) so ambient hum doesn't jitter the needle.
   double sum_sq = 0.0;
   for (int i = 0; i < count; ++i)
     sum_sq += static_cast<double>(samples[i]) * samples[i];
   const double rms = std::sqrt(sum_sq / static_cast<double>(count));
-  if (rms < 0.0018)
+  if (rms < 0.0032)
     return res;
 
   const int half = count / 2;
@@ -95,8 +203,8 @@ TunerResult Tuner::analyze_buffer(const float* samples, int count, double sample
     cmnd[static_cast<std::size_t>(tau)] = (running_sum > 1e-12) ? (d * static_cast<double>(tau) / running_sum) : 1.0;
   }
 
-  // Step 3: Absolute threshold (0.15) to pick first local minimum.
-  constexpr double kThreshold = 0.15;
+  // Step 3: Absolute threshold (0.12) to pick first local minimum.
+  constexpr double kThreshold = 0.12;
   int tau_est = -1;
   for (int tau = min_tau; tau <= max_tau; ++tau)
   {
@@ -109,7 +217,7 @@ TunerResult Tuner::analyze_buffer(const float* samples, int count, double sample
     }
   }
 
-  // Fallback: global minimum if below 0.35.
+  // Fallback: global minimum if below 0.22 (rejects noisy pick attacks).
   if (tau_est < 0)
   {
     double best = 1.0;
@@ -121,7 +229,7 @@ TunerResult Tuner::analyze_buffer(const float* samples, int count, double sample
         tau_est = tau;
       }
     }
-    if (best > 0.35 || tau_est < 0)
+    if (best > 0.22 || tau_est < 0)
       return res;
   }
 
