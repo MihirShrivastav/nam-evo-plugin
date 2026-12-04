@@ -51,6 +51,38 @@ void toggle_bool_param(juce::AudioProcessorValueTreeState& apvts, const juce::St
   set_param_plain(apvts, id, cur ? 0.0f : 1.0f);
 }
 
+struct IfacePreset
+{
+  const char* name;
+  float max_dbu;
+};
+
+// Verified manufacturer Hi-Z Instrument Input maximum input levels (dBu at minimum gain).
+constexpr IfacePreset kIfacePresets[] = {
+  {"Focusrite Scarlett (3rd Gen)",     12.5f},
+  {"Focusrite Scarlett (4th Gen)",     12.0f},
+  {"Focusrite Clarett / Clarett+",     15.0f},
+  {"UA Apollo Twin / Solo / X",        12.2f},
+  {"UA Volt (1/2/176/276/476)",        12.5f},
+  {"Audient iD4 / iD14 / iD24 (MKII)", 12.0f},
+  {"Audient iD4 / iD14 (MKI)",          8.0f},
+  {"Audient EVO 4 / 8 / 16",           10.0f},
+  {"MOTU M2 / M4 / M6",                16.0f},
+  {"MOTU UltraLite-mk5",               15.0f},
+  {"SSL 2 / 2+ (MKI & MKII)",          15.0f},
+  {"RME Babyface Pro / Pro FS",        13.0f},
+  {"RME Fireface UCX II / UFX",        13.0f},
+  {"Steinberg UR22C / UR44C",          10.7f},
+  {"PreSonus Studio 24c / 26c / 68c",  15.0f},
+  {"PreSonus AudioBox USB 96",         10.0f},
+  {"Arturia MiniFuse 1 / 2 / 4",       11.5f},
+  {"IK Multimedia AXE I/O / Solo",     11.0f},
+  {"Behringer UMC202/204/404HD (Pad)", 11.0f},
+  {"NI Komplete Audio 1 / 2 / 6",      10.0f},
+  {"Line 6 Helix / HX Stomp",          11.0f}
+};
+constexpr int kNumIfacePresets = static_cast<int>(std::size(kIfacePresets));
+
 const char* template_name(int idx) noexcept
 {
   constexpr const char* kNames[4] = {
@@ -82,9 +114,12 @@ NamEvoAudioProcessorEditor::~NamEvoAudioProcessorEditor()
 
 juce::Point<float> NamEvoAudioProcessorEditor::to_design(juce::Point<float> px) const noexcept
 {
-  const float sx = Layout::kWidth / std::max(1.0f, static_cast<float>(getWidth()));
-  const float sy = Layout::kHeight / std::max(1.0f, static_cast<float>(getHeight()));
-  return {px.x * sx, px.y * sy};
+  const float w = std::max(1.0f, static_cast<float>(getWidth()));
+  const float h = std::max(1.0f, static_cast<float>(getHeight()));
+  const float s = std::min(w / Layout::kWidth, h / Layout::kHeight);
+  const float ox = (w - Layout::kWidth * s) * 0.5f;
+  const float oy = (h - Layout::kHeight * s) * 0.5f;
+  return {(px.x - ox) / std::max(1e-4f, s), (px.y - oy) / std::max(1e-4f, s)};
 }
 
 void NamEvoAudioProcessorEditor::set_snapshot_view(InspectorTarget target, int path, int slot,
@@ -151,6 +186,50 @@ void NamEvoAudioProcessorEditor::refresh_state()
 
   state_.in_meter = eng.input_meter_snapshot();
   state_.out_meter = eng.output_meter_snapshot();
+
+  // Calm peak-hold + ~6 Hz numeric dB readouts so digits stay readable while bars stay snappy at 60 Hz.
+  auto update_peak_hold = [](float raw_db, float& hold_db, int& hold_frames)
+  {
+    if (raw_db >= hold_db)
+    {
+      hold_db = raw_db;
+      hold_frames = 36; // 600 ms hold at 60 Hz
+    }
+    else if (hold_frames > 0)
+    {
+      --hold_frames;
+    }
+    else
+    {
+      hold_db = std::max(raw_db, hold_db - 0.18f); // gentle ~11 dB/s release
+    }
+  };
+
+  const float raw_top_db = std::max(state_.out_meter.true_peak_l_db, state_.out_meter.true_peak_r_db);
+  const float raw_rms_db = 0.5f * (state_.out_meter.rms_l_db + state_.out_meter.rms_r_db);
+  const bool new_peak = (raw_top_db > hold_top_db_ + 0.2f) ||
+                        (state_.out_meter.peak_l_db > hold_peak_l_db_ + 0.2f) ||
+                        (state_.out_meter.peak_r_db > hold_peak_r_db_ + 0.2f);
+  update_peak_hold(raw_top_db, hold_top_db_, hold_top_frames_);
+  update_peak_hold(state_.out_meter.peak_l_db, hold_peak_l_db_, hold_l_frames_);
+  update_peak_hold(state_.out_meter.peak_r_db, hold_peak_r_db_, hold_r_frames_);
+  if (raw_rms_db <= -99.0f)
+    smooth_rms_db_ = -120.0f;
+  else if (smooth_rms_db_ <= -99.0f)
+    smooth_rms_db_ = raw_rms_db;
+  else
+    smooth_rms_db_ += 0.08f * (raw_rms_db - smooth_rms_db_);
+
+  if (++meter_text_tick_ >= 10 || new_peak) // ~6 Hz numeric refresh (every 166 ms) or instant on new peak
+  {
+    meter_text_tick_ = 0;
+    state_.display_top_db = hold_top_db_;
+    state_.display_peak_l_db = hold_peak_l_db_;
+    state_.display_peak_r_db = hold_peak_r_db_;
+    state_.display_rms_db = smooth_rms_db_;
+  }
+
+  state_.is_standalone = (on_open_audio_settings_ != nullptr);
   state_.lufs = eng.lufs_snapshot();
   state_.resource = eng.resource_snapshot();
   state_.gate_tel = eng.noise_gate_telemetry();
@@ -254,11 +333,35 @@ void NamEvoAudioProcessorEditor::refresh_state()
     }
 
     const FolderNode* cur_node = nullptr;
+    auto find_cur_node = [&](const auto& self, const FolderNode& n) -> void
+    {
+      if (state_.library_current_dir.isNotEmpty() && n.full_path == state_.library_current_dir)
+      {
+        cur_node = &n;
+        return;
+      }
+      for (const auto& sub : n.subfolders)
+      {
+        self(self, sub);
+        if (cur_node != nullptr) return;
+      }
+    };
     auto walk_folders = [&](const auto& self, const FolderNode& n, int depth) -> void
     {
       const int fc = count_files(count_files, n);
       if (depth > 0 && fc <= 0)
         return;
+      bool has_kids = false;
+      for (const auto& sub : n.subfolders)
+      {
+        if (count_files(count_files, sub) > 0)
+        {
+          has_kids = true;
+          break;
+        }
+      }
+      const bool is_exp = has_kids && (expanded_library_dirs_.count(n.full_path) > 0);
+
       LibraryFolderRow fr{};
       fr.name = n.name;
       fr.full_path = n.full_path;
@@ -267,14 +370,23 @@ void NamEvoAudioProcessorEditor::refresh_state()
       fr.is_root = (depth == 0);
       fr.is_selected = (state_.library_current_dir.isNotEmpty() && n.full_path == state_.library_current_dir);
       fr.has_active_child = has_active_under(has_active_under, n);
+      fr.has_children = has_kids;
+      fr.expanded = is_exp;
       if (fr.is_selected)
         cur_node = &n;
       state_.library_folders.push_back(std::move(fr));
-      for (const auto& sub : n.subfolders)
-        self(self, sub, depth + 1);
+      if (is_exp)
+      {
+        for (const auto& sub : n.subfolders)
+          self(self, sub, depth + 1);
+      }
     };
     for (const auto& t : trees)
+    {
       walk_folders(walk_folders, t, 0);
+      if (cur_node == nullptr)
+        find_cur_node(find_cur_node, t);
+    }
 
     if (state_.library_current_dir.isNotEmpty() && cur_node == nullptr)
     {
@@ -635,14 +747,14 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
     add_pill(mute_x, tier1_y, 28.0f, 28.0f, "input_mute", "", state_.input_muted, palette::namRed,
              state_.input_muted ? PillIcon::SpeakerMuted : PillIcon::SpeakerOn);
 
-    // Tier 2: Interface calibration preset stepper (< Name >).
-    static constexpr const char* kIfaceNames[] = {
-      "Focusrite Scarlett (3rd/4th)", "Audient iD4 / iD14", "UA Apollo / Volt",
-      "MOTU M2 / M4", "SSL 2 / 2+", "RME Babyface Pro", "Custom Interface"
-    };
-    const int idx = std::clamp(iface_preset_idx_, 0, 6);
+    // Tier 2: Interface calibration preset dropdown (< Name > — clicking name opens scrollable dropdown).
+    const float cur_dbu = get_param_val(ap, "interface_dbu");
+    const bool matches_preset = (iface_preset_idx_ >= 0 && iface_preset_idx_ < kNumIfacePresets &&
+                                 std::abs(cur_dbu - kIfacePresets[iface_preset_idx_].max_dbu) < 0.06f);
+    const juce::String iface_lbl = matches_preset ? juce::String(kIfacePresets[iface_preset_idx_].name)
+                                                  : juce::String("Custom Interface");
     add_pill(hdr.x,          tier2_y, 30.0f,  34.0f, "iface_prev", "", false, palette::white, PillIcon::Prev);
-    add_pill(hdr.x + 32.0f,  tier2_y, 276.0f, 34.0f, "iface_next", kIfaceNames[idx], false, palette::white);
+    add_pill(hdr.x + 32.0f,  tier2_y, 276.0f, 34.0f, "iface_menu", iface_lbl, false, palette::white);
     add_pill(hdr.x + 310.0f, tier2_y, 30.0f,  34.0f, "iface_next", "", false, palette::white, PillIcon::Next);
 
     // Right knobs (left-aligned right next to Input!): Input Calib (top-right power dot) + In Trim.
@@ -780,10 +892,15 @@ void NamEvoAudioProcessorEditor::paint(juce::Graphics& g)
     return;
   }
 
-  const float sx = static_cast<float>(getWidth()) / Layout::kWidth;
-  const float sy = static_cast<float>(getHeight()) / Layout::kHeight;
+  const float w = std::max(1.0f, static_cast<float>(getWidth()));
+  const float h = std::max(1.0f, static_cast<float>(getHeight()));
+  const float s = std::min(w / Layout::kWidth, h / Layout::kHeight);
+  const float ox = (w - Layout::kWidth * s) * 0.5f;
+  const float oy = (h - Layout::kHeight * s) * 0.5f;
+
+  g.fillAll(juce::Colour(palette::bg));
   g.saveState();
-  g.addTransform(juce::AffineTransform::scale(sx, sy));
+  g.addTransform(juce::AffineTransform::scale(s, s).translated(ox, oy));
   Painter::paint_all(g, fonts_, state_);
   g.restoreState();
 }
@@ -801,6 +918,30 @@ void NamEvoAudioProcessorEditor::timerCallback()
 void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
 {
   const auto pt = to_design(e.position);
+
+  if (state_.ctx_menu_open)
+  {
+    int next_hov = -1;
+    const auto r = state_.ctx_menu_rect;
+    constexpr float kPad = 6.0f;
+    constexpr float kRowH = 28.0f;
+    const int total = static_cast<int>(state_.ctx_menu_items.size());
+    const int visible = std::min(total, std::max(1, state_.ctx_menu_max_visible));
+    const int scroll = std::clamp(state_.ctx_menu_scroll, 0, std::max(0, total - visible));
+    if (r.contains(pt.x, pt.y))
+    {
+      const int vi = static_cast<int>((pt.y - (r.y + kPad)) / kRowH);
+      if (vi >= 0 && vi < visible)
+        next_hov = scroll + vi;
+    }
+    if (next_hov != state_.ctx_menu_hover_idx)
+    {
+      state_.ctx_menu_hover_idx = next_hov;
+      repaint();
+    }
+    return;
+  }
+
   juce::String hov;
 
   if (state_.open_overlay == OverlayKind::Library)
@@ -1018,16 +1159,18 @@ void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
   }
   else
   {
+    const bool sa = state_.is_standalone;
     if (Layout::presetPrevRect().contains(pt.x, pt.y)) hov = "preset_prev";
     else if (Layout::presetNameRect().contains(pt.x, pt.y)) hov = "preset_name";
     else if (Layout::presetNextRect().contains(pt.x, pt.y)) hov = "preset_next";
     else if (Layout::presetSaveRect().contains(pt.x, pt.y)) hov = "preset_save";
     else if (Layout::abARect().contains(pt.x, pt.y)) hov = "ab_a";
     else if (Layout::abBRect().contains(pt.x, pt.y)) hov = "ab_b";
-    else if (Layout::topMuteRect().contains(pt.x, pt.y)) hov = "top_mute";
-    else if (Layout::tunerPillRect().contains(pt.x, pt.y)) hov = "top_tuner";
-    else if (Layout::lufsPillRect().contains(pt.x, pt.y)) hov = "top_lufs";
-    else if (Layout::cpuPillRect().contains(pt.x, pt.y)) hov = "top_cpu";
+    else if (Layout::topMuteRect(sa).contains(pt.x, pt.y)) hov = "top_mute";
+    else if (Layout::tunerPillRect(sa).contains(pt.x, pt.y)) hov = "top_tuner";
+    else if (Layout::lufsPillRect(sa).contains(pt.x, pt.y)) hov = "top_lufs";
+    else if (Layout::cpuPillRect(sa).contains(pt.x, pt.y)) hov = "top_cpu";
+    else if (sa && Layout::settingsPillRect().contains(pt.x, pt.y)) hov = "top_settings";
     else if (state_.stereo_input)
     {
       const bool sl = state_.stereo_splits[0].enabled;
@@ -1109,6 +1252,40 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
 {
   const auto pt = to_design(e.position);
 
+  // 0. Handle custom hardware-styled right-click / dropdown menu first.
+  if (state_.ctx_menu_open)
+  {
+    const auto r = state_.ctx_menu_rect;
+    constexpr float kPad = 6.0f;
+    constexpr float kRowH = 28.0f;
+    const int total = static_cast<int>(state_.ctx_menu_items.size());
+    const int visible = std::min(total, std::max(1, state_.ctx_menu_max_visible));
+    const int scroll = std::clamp(state_.ctx_menu_scroll, 0, std::max(0, total - visible));
+    if (r.contains(pt.x, pt.y))
+    {
+      const int vi = static_cast<int>((pt.y - (r.y + kPad)) / kRowH);
+      if (vi >= 0 && vi < visible)
+      {
+        const int idx = scroll + vi;
+        const auto item = state_.ctx_menu_items[static_cast<std::size_t>(idx)];
+        state_.ctx_menu_open = false;
+        state_.ctx_menu_hover_idx = -1;
+        state_.ctx_menu_scroll = 0;
+        if (item.enabled)
+          handle_context_menu_action(item.id);
+        refresh_state();
+        repaint();
+        return;
+      }
+    }
+    state_.ctx_menu_open = false;
+    state_.ctx_menu_hover_idx = -1;
+    state_.ctx_menu_scroll = 0;
+    repaint();
+    if (!e.mods.isPopupMenu())
+      return;
+  }
+
   // 1. Handle active overlay clicks first.
   if (state_.open_overlay == OverlayKind::Library)
   {
@@ -1186,6 +1363,7 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
           const auto folder = state_.library_folders[static_cast<std::size_t>(idx)];
           if (folder.is_root && RectF{row.right() - 26.0f, row.y + 3.0f, 22.0f, 24.0f}.contains(pt.x, pt.y))
           {
+            expanded_library_dirs_.erase(folder.full_path);
             processor_.library().remove_root(state_.library_tab, juce::File(folder.full_path));
             processor_.library().rescan(state_.library_tab);
             processor_.library().save_config();
@@ -1194,9 +1372,23 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
           }
           else
           {
-            state_.library_current_dir = folder.full_path;
-            state_.library_search = {};
-            state_.library_scroll = 0;
+            const float indent = static_cast<float>(std::min(folder.depth, 4)) * 14.0f;
+            const RectF chev_r{row.x + indent, row.y, 22.0f, row.h};
+            const bool clicked_chev = folder.has_children && chev_r.contains(pt.x, pt.y);
+            const bool already_sel = folder.is_selected;
+            if (clicked_chev || (folder.has_children && already_sel))
+            {
+              if (expanded_library_dirs_.count(folder.full_path) > 0)
+                expanded_library_dirs_.erase(folder.full_path);
+              else
+                expanded_library_dirs_.insert(folder.full_path);
+            }
+            if (!clicked_chev)
+            {
+              state_.library_current_dir = folder.full_path;
+              state_.library_search = {};
+              state_.library_scroll = 0;
+            }
           }
           refresh_state();
           repaint();
@@ -1708,10 +1900,11 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
     return;
   }
 
+  const bool sa = state_.is_standalone;
   if (state_.open_overlay == OverlayKind::Tuner || state_.open_overlay == OverlayKind::CpuMonitor)
   {
     const auto r = (state_.open_overlay == OverlayKind::Tuner) ? Layout::tunerSheetRect() : Layout::cpuSheetRect();
-    if (!r.contains(pt.x, pt.y) && !Layout::tunerPillRect().contains(pt.x, pt.y) && !Layout::cpuPillRect().contains(pt.x, pt.y))
+    if (!r.contains(pt.x, pt.y) && !Layout::tunerPillRect(sa).contains(pt.x, pt.y) && !Layout::cpuPillRect(sa).contains(pt.x, pt.y))
     {
       state_.open_overlay = OverlayKind::None;
       refresh_state();
@@ -1767,7 +1960,7 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
   }
   if (Layout::abARect().contains(pt.x, pt.y)) { processor_.set_active_ab(0); refresh_state(); repaint(); return; }
   if (Layout::abBRect().contains(pt.x, pt.y)) { processor_.set_active_ab(1); refresh_state(); repaint(); return; }
-  if (Layout::topMuteRect().contains(pt.x, pt.y))
+  if (Layout::topMuteRect(sa).contains(pt.x, pt.y))
   {
     toggle_bool_param(processor_.apvts(), "output_mute");
     processor_.mark_preset_dirty();
@@ -1775,14 +1968,14 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
     repaint();
     return;
   }
-  if (Layout::tunerPillRect().contains(pt.x, pt.y))
+  if (Layout::tunerPillRect(sa).contains(pt.x, pt.y))
   {
     state_.open_overlay = (state_.open_overlay == OverlayKind::Tuner) ? OverlayKind::None : OverlayKind::Tuner;
     refresh_state();
     repaint();
     return;
   }
-  if (Layout::topInMeterRect().contains(pt.x, pt.y))
+  if (Layout::topInMeterRect(sa).contains(pt.x, pt.y))
   {
     state_.selected_target = InspectorTarget::InputGate;
     state_.open_overlay = OverlayKind::None;
@@ -1790,7 +1983,7 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
     repaint();
     return;
   }
-  if (Layout::topOutMeterRect().contains(pt.x, pt.y))
+  if (Layout::topOutMeterRect(sa).contains(pt.x, pt.y))
   {
     state_.selected_target = InspectorTarget::OutputCalib;
     state_.open_overlay = OverlayKind::None;
@@ -1798,7 +1991,7 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
     repaint();
     return;
   }
-  if (Layout::lufsPillRect().contains(pt.x, pt.y))
+  if (Layout::lufsPillRect(sa).contains(pt.x, pt.y))
   {
     state_.selected_target = InspectorTarget::OutputCalib;
     state_.open_overlay = OverlayKind::None;
@@ -1806,11 +1999,17 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
     repaint();
     return;
   }
-  if (Layout::cpuPillRect().contains(pt.x, pt.y))
+  if (Layout::cpuPillRect(sa).contains(pt.x, pt.y))
   {
     state_.open_overlay = (state_.open_overlay == OverlayKind::CpuMonitor) ? OverlayKind::None : OverlayKind::CpuMonitor;
     refresh_state();
     repaint();
+    return;
+  }
+  if (sa && Layout::settingsPillRect().contains(pt.x, pt.y))
+  {
+    if (on_open_audio_settings_)
+      on_open_audio_settings_();
     return;
   }
 
@@ -1988,6 +2187,18 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
       if (r.contains(pt.x, pt.y))
       {
         const auto& card = state_.slots[static_cast<std::size_t>(row)][static_cast<std::size_t>(col_i)];
+        state_.selected_target = InspectorTarget::Slot;
+        state_.selected_path = row;
+        state_.selected_slot = col_i;
+
+        if (e.mods.isPopupMenu())
+        {
+          open_slot_context_menu(row, col_i, pt.x, pt.y);
+          refresh_state();
+          repaint();
+          return;
+        }
+
         if (card.enabled)
         {
           pending_drag_row_ = row;
@@ -1995,9 +2206,6 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
           drag_start_x_ = pt.x;
           drag_start_y_ = pt.y;
         }
-        state_.selected_target = InspectorTarget::Slot;
-        state_.selected_path = row;
-        state_.selected_slot = col_i;
         refresh_state();
         repaint();
         return;
@@ -2153,20 +2361,24 @@ void NamEvoAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e)
     state_.drag_cursor_y = pt.y;
     state_.drag_hover_row = -1;
     state_.drag_hover_col = -1;
-    const int rc = state_.stereo_input ? core::SignalGraph::kMaxRows : 2;
-    const bool sl = state_.stereo_input && state_.stereo_splits[0].enabled;
-    const bool sr = state_.stereo_input && state_.stereo_splits[1].enabled;
-    for (int row = 0; row < rc; ++row)
+    state_.drag_over_delete = Layout::dragDeleteZoneRect().contains(pt.x, pt.y);
+    if (!state_.drag_over_delete)
     {
-      for (int col_i = 0; col_i < Layout::kGridCols; ++col_i)
+      const int rc = state_.stereo_input ? core::SignalGraph::kMaxRows : 2;
+      const bool sl = state_.stereo_input && state_.stereo_splits[0].enabled;
+      const bool sr = state_.stereo_input && state_.stereo_splits[1].enabled;
+      for (int row = 0; row < rc; ++row)
       {
-        const auto cr = state_.stereo_input ? Layout::stereoCellRect(row, col_i, sl, sr)
-                                            : Layout::gridCellRect(row, col_i);
-        if (cr.contains(pt.x, pt.y))
+        for (int col_i = 0; col_i < Layout::kGridCols; ++col_i)
         {
-          state_.drag_hover_row = row;
-          state_.drag_hover_col = col_i;
-          break;
+          const auto cr = state_.stereo_input ? Layout::stereoCellRect(row, col_i, sl, sr)
+                                              : Layout::gridCellRect(row, col_i);
+          if (cr.contains(pt.x, pt.y))
+          {
+            state_.drag_hover_row = row;
+            state_.drag_hover_col = col_i;
+            break;
+          }
         }
       }
     }
@@ -2176,13 +2388,27 @@ void NamEvoAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e)
 
 void NamEvoAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
 {
-  if (drag_mode_ == DragMode::Block && state_.drag_hover_row >= 0 && state_.drag_hover_col >= 0)
+  if (drag_mode_ == DragMode::Block && state_.drag_src_row >= 0 && state_.drag_src_col >= 0)
   {
-    processor_.move_or_swap_slot(state_.drag_src_row, state_.drag_src_col,
-                                 state_.drag_hover_row, state_.drag_hover_col);
-    state_.selected_target = InspectorTarget::Slot;
-    state_.selected_path = state_.drag_hover_row;
-    state_.selected_slot = state_.drag_hover_col;
+    if (state_.drag_over_delete)
+    {
+      const int dr = state_.drag_src_row;
+      const int dc = state_.drag_src_col;
+      set_param_plain(processor_.apvts(), NamEvoAudioProcessor::slot_param_id(dr, dc, "en"), 0.0f);
+      processor_.clear_slot_asset(dr, dc);
+      processor_.mark_preset_dirty();
+      state_.selected_target = InspectorTarget::Slot;
+      state_.selected_path = dr;
+      state_.selected_slot = dc;
+    }
+    else if (state_.drag_hover_row >= 0 && state_.drag_hover_col >= 0)
+    {
+      processor_.move_or_swap_slot(state_.drag_src_row, state_.drag_src_col,
+                                   state_.drag_hover_row, state_.drag_hover_col);
+      state_.selected_target = InspectorTarget::Slot;
+      state_.selected_path = state_.drag_hover_row;
+      state_.selected_slot = state_.drag_hover_col;
+    }
   }
 
   drag_mode_ = DragMode::None;
@@ -2194,6 +2420,7 @@ void NamEvoAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
   state_.drag_src_col = -1;
   state_.drag_hover_row = -1;
   state_.drag_hover_col = -1;
+  state_.drag_over_delete = false;
   refresh_state();
   repaint();
 }
@@ -2217,6 +2444,15 @@ void NamEvoAudioProcessorEditor::mouseDoubleClick(const juce::MouseEvent& e)
 void NamEvoAudioProcessorEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
   const auto pt = to_design(e.position);
+  if (state_.ctx_menu_open && state_.ctx_menu_rect.contains(pt.x, pt.y))
+  {
+    const int total = static_cast<int>(state_.ctx_menu_items.size());
+    const int visible = std::min(total, std::max(1, state_.ctx_menu_max_visible));
+    const int max_s = std::max(0, total - visible);
+    state_.ctx_menu_scroll = std::clamp(state_.ctx_menu_scroll - (wheel.deltaY > 0.0f ? 2 : -2), 0, max_s);
+    repaint();
+    return;
+  }
   if (state_.open_overlay == OverlayKind::Library)
   {
     const auto r = Layout::librarySheetRect();
@@ -2256,6 +2492,14 @@ void NamEvoAudioProcessorEditor::mouseWheelMove(const juce::MouseEvent& e, const
 
 bool NamEvoAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
 {
+  if (state_.ctx_menu_open && key == juce::KeyPress::escapeKey)
+  {
+    state_.ctx_menu_open = false;
+    state_.ctx_menu_hover_idx = -1;
+    repaint();
+    return true;
+  }
+
   if (state_.open_overlay == OverlayKind::Tone3000)
   {
     if (key == juce::KeyPress::escapeKey)
@@ -2468,6 +2712,91 @@ bool NamEvoAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
   return false;
 }
 
+void NamEvoAudioProcessorEditor::open_slot_context_menu(int row, int col, float px, float py)
+{
+  state_.ctx_menu_items.clear();
+  state_.ctx_menu_row = row;
+  state_.ctx_menu_col = col;
+  state_.ctx_menu_hover_idx = -1;
+
+  auto& ap = processor_.apvts();
+  const auto pid = [&](const char* suf) { return NamEvoAudioProcessor::slot_param_id(row, col, suf); };
+  const auto& card = state_.slots[static_cast<std::size_t>(row)][static_cast<std::size_t>(col)];
+
+  if (!card.enabled)
+  {
+    state_.ctx_menu_items.push_back({"ctx_add_nam",  "+ Add NAM Block",  false, false, true});
+    state_.ctx_menu_items.push_back({"ctx_add_ir",   "+ Add IR Block",   false, false, true});
+    state_.ctx_menu_items.push_back({"ctx_add_gate", "+ Add Gate Block", false, false, true});
+  }
+  else
+  {
+    state_.ctx_menu_items.push_back({"ctx_bypass", card.bypassed ? "Enable Block" : "Bypass Block", false, !card.bypassed, true});
+    if (card.kind == core::BlockKind::Nam || card.kind == core::BlockKind::Ir)
+    {
+      const bool muted = get_param_val(ap, pid(card.kind == core::BlockKind::Ir ? "ir_mute" : "nam_mute")) > 0.5f;
+      state_.ctx_menu_items.push_back({"ctx_mute", muted ? "Unmute Block" : "Mute Block", false, muted, true});
+      state_.ctx_menu_items.push_back({"ctx_browse_local", card.kind == core::BlockKind::Ir ? "Browse Local IRs..." : "Browse Local NAMs...", false, false, true});
+      state_.ctx_menu_items.push_back({"ctx_browse_t3k", "Browse TONE3000...", false, false, true});
+      if (card.has_asset)
+        state_.ctx_menu_items.push_back({"ctx_clear", card.kind == core::BlockKind::Ir ? "Unload IR" : "Unload Model", false, false, true});
+    }
+    state_.ctx_menu_items.push_back({"ctx_delete", "Delete Block", true, false, true});
+  }
+
+  constexpr float kW = 176.0f;
+  constexpr float kPad = 6.0f;
+  constexpr float kRowH = 28.0f;
+  const float h = kPad * 2.0f + static_cast<float>(state_.ctx_menu_items.size()) * kRowH;
+  const float mx = std::clamp(px, 16.0f, Layout::kWidth - kW - 16.0f);
+  const float my = std::clamp(py, 16.0f, Layout::kHeight - h - 16.0f);
+  state_.ctx_menu_rect = {mx, my, kW, h};
+  state_.ctx_menu_scroll = 0;
+  state_.ctx_menu_max_visible = 12;
+  state_.ctx_menu_open = true;
+}
+
+void NamEvoAudioProcessorEditor::handle_context_menu_action(const juce::String& id)
+{
+  if (id.startsWith("iface_pick_"))
+  {
+    const int idx = id.substring(11).getIntValue();
+    if (idx >= 0 && idx < kNumIfacePresets)
+    {
+      iface_preset_idx_ = idx;
+      set_param_plain(processor_.apvts(), "interface_dbu", kIfacePresets[idx].max_dbu);
+      processor_.mark_preset_dirty();
+    }
+    return;
+  }
+
+  const int p = state_.ctx_menu_row;
+  const int s = state_.ctx_menu_col;
+  if (p < 0 || s < 0)
+    return;
+  state_.selected_target = InspectorTarget::Slot;
+  state_.selected_path = p;
+  state_.selected_slot = s;
+
+  if (id == "ctx_add_nam")        handle_pill_click("slot_add_nam");
+  else if (id == "ctx_add_ir")    handle_pill_click("slot_add_ir");
+  else if (id == "ctx_add_gate")  handle_pill_click("slot_add_gate");
+  else if (id == "ctx_bypass")    handle_pill_click("slot_bypass");
+  else if (id == "ctx_mute")
+  {
+    const auto& card = state_.slots[static_cast<std::size_t>(p)][static_cast<std::size_t>(s)];
+    handle_pill_click(card.kind == core::BlockKind::Ir ? "ir_mute" : "nam_mute");
+  }
+  else if (id == "ctx_browse_local") handle_pill_click("slot_browse_local");
+  else if (id == "ctx_browse_t3k")   handle_pill_click("slot_browse_t3k");
+  else if (id == "ctx_clear")
+  {
+    processor_.clear_slot_asset(p, s);
+    processor_.mark_preset_dirty();
+  }
+  else if (id == "ctx_delete")    handle_pill_click("slot_remove");
+}
+
 void NamEvoAudioProcessorEditor::handle_pill_click(const juce::String& id)
 {
   processor_.mark_preset_dirty();
@@ -2563,9 +2892,35 @@ void NamEvoAudioProcessorEditor::handle_pill_click(const juce::String& id)
   }
   else if (id == "iface_prev" || id == "iface_next")
   {
-    static constexpr float kIfaceDbu[] = {12.5f, 12.0f, 12.2f, 10.0f, 15.0f, 13.0f, 12.0f};
-    iface_preset_idx_ = (iface_preset_idx_ + (id == "iface_prev" ? 6 : 1)) % 7;
-    set_param_plain(ap, "interface_dbu", kIfaceDbu[iface_preset_idx_]);
+    iface_preset_idx_ = (iface_preset_idx_ + (id == "iface_prev" ? (kNumIfacePresets - 1) : 1)) % kNumIfacePresets;
+    set_param_plain(ap, "interface_dbu", kIfacePresets[iface_preset_idx_].max_dbu);
+  }
+  else if (id == "iface_menu")
+  {
+    state_.ctx_menu_items.clear();
+    state_.ctx_menu_row = -1;
+    state_.ctx_menu_col = -1;
+    state_.ctx_menu_hover_idx = -1;
+    const float cur_dbu = get_param_val(ap, "interface_dbu");
+    for (int i = 0; i < kNumIfacePresets; ++i)
+    {
+      char b[24];
+      std::snprintf(b, sizeof(b), "+%.1f dBu", static_cast<double>(kIfacePresets[i].max_dbu));
+      const bool sel = (i == iface_preset_idx_) && (std::abs(cur_dbu - kIfacePresets[i].max_dbu) < 0.06f);
+      state_.ctx_menu_items.push_back({"iface_pick_" + juce::String(i), kIfacePresets[i].name, false, sel, true, b});
+    }
+    constexpr int kMaxVis = 10;
+    constexpr float kPad = 6.0f;
+    constexpr float kRowH = 28.0f;
+    const float w = 310.0f;
+    const float h = kPad * 2.0f + static_cast<float>(kMaxVis) * kRowH;
+    const auto hdr = Layout::inspectorHeaderRect();
+    const float mx = hdr.x + 16.0f;
+    const float my = std::max(16.0f, (hdr.y + 52.0f) - h - 6.0f); // Opens cleanly upward above the pill!
+    state_.ctx_menu_rect = {mx, my, w, h};
+    state_.ctx_menu_max_visible = kMaxVis;
+    state_.ctx_menu_scroll = std::clamp(iface_preset_idx_ - 3, 0, std::max(0, kNumIfacePresets - kMaxVis));
+    state_.ctx_menu_open = true;
   }
   else if (id == "split_0" || id == "split_1" || id == "split_3")
   {

@@ -2,6 +2,23 @@
 
 All notable changes to **NAM Evo** are documented in this file.
 
+## [0.2.3] - 2026-12-04
+
+### Added
+- **Native Windows ASIO Support in Standalone (`JUCE_ASIO=1`):** Standalone builds now expose native ASIO drivers alongside Windows Audio and DirectSound, complete with an automatic ASIO `Control Panel` button when an ASIO device is active.
+- **Custom Dark Standalone App & Audio Settings Dialog:** Replaced the stock JUCE standalone chrome (removing the `"Options"` bar and yellow `"Audio input is muted"` banner) with a native Windows dark title bar, top-bar Settings gear button, flat dark dropdowns (Driver, Output, Input, Sample Rate), an Ableton-style drag-and-type Buffer Size stepper, rounded-square channel toggles, and a Test tone button.
+- **Drag-to-Delete Zone & Right-Click Context Menu:** Dragging any signal-chain block reveals a `Drop Here to Delete` target at the bottom of the chain; right-clicking any filled or empty `+` slot opens a custom dark context menu (`Add NAM/IR/Gate`, `Browse`, `Bypass`, `Mute`, `Delete`).
+- **Scrollable Input Calibration Dropdown (21 Verified Interfaces):** Clicking the interface name in the Input panel now opens a scrollable dropdown with right-aligned Hi-Z max input levels (`+dBu`) across 21 common audio interfaces, plus a clear in-panel guide explaining how Input Calibration works.
+- **Collapsible Local Browser Folder Tree:** Local folders now start collapsed with `›` / `⌄` disclosure chevrons so large capture libraries stay tidy and easy to navigate.
+
+### Improved
+- **Rock-Solid, Larger Chromatic Tuner:** Upgraded YIN detection window (`2048 -> 4096` samples) with tighter noise/clarity gating, 5-frame median filtering, smooth exponential needle glide, 3-frame note-change hysteresis, and 400 ms release hold — paired with a larger `460 x 226` sheet, `56 px` note readout, flat/sharp chevrons, tick-marked cent meter, and glowing green `±3 cent` lock zone.
+- **Readable Numeric dB Readouts:** Kept the 60 Hz gradient level bars responsive while adding 600 ms peak-hold and ~6 Hz numeric throttling to top-bar and Output panel dB readouts so values are easy to read at a glance.
+- **Accurate Interface Hi-Z Specs:** Corrected MOTU M2/M4/M6 (`10.0 -> 16.0 dBu`), split Focusrite Scarlett 3rd Gen (`12.5 dBu`) vs 4th Gen (`12.0 dBu`), and split Audient iD MKI (`8.0 dBu`), iD MKII (`12.0 dBu`), and EVO (`10.0 dBu`).
+
+### Fixed
+- **Aspect-Preserving Window Scaling:** Fixed oval circles on non-16:9 Standalone window resizes by switching editor rendering and hit-testing to uniform centered aspect-preserving scaling and removing the redundant inner corner resize grip in Standalone mode.
+
 ## [0.2.2] - 2026-12-03
 
 ### Fixed

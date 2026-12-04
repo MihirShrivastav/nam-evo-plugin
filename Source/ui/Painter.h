@@ -64,7 +64,8 @@ enum class PillIcon
   SpeakerMuted,
   Save,
   Monitor,
-  T3kLogo
+  T3kLogo,
+  Settings
 };
 
 enum class PillStyle
@@ -130,6 +131,8 @@ struct LibraryFolderRow
   bool is_root = false;
   bool is_selected = false;
   bool has_active_child = false;
+  bool has_children = false;
+  bool expanded = false;
 };
 
 enum class PresetInlineMode
@@ -150,6 +153,16 @@ struct PresetRowView
   juce::String folder_name;
   juce::String full_path;
   juce::String meta;
+};
+
+struct ContextMenuItem
+{
+  juce::String id;
+  juce::String label;
+  bool destructive = false;
+  bool checked = false;
+  bool enabled = true;
+  juce::String right_label;
 };
 
 struct EditorViewState
@@ -227,6 +240,10 @@ struct EditorViewState
   // Live telemetry snapshots.
   core::MeterSnapshot in_meter{};
   core::MeterSnapshot out_meter{};
+  float display_top_db = -120.0f;
+  float display_peak_l_db = -120.0f;
+  float display_peak_r_db = -120.0f;
+  float display_rms_db = -120.0f;
   core::LufsSnapshot lufs{};
   core::ResourceSnapshot resource{};
   core::NoiseGateTelemetry gate_tel{};
@@ -239,6 +256,7 @@ struct EditorViewState
   bool matching_lr = false;
   bool gate_enabled = false;
   bool gate_multiband = false;
+  bool is_standalone = false;
 
   std::array<std::array<SlotCardView, core::SignalGraph::kMaxCols>, core::SignalGraph::kMaxRows> slots{};
 
@@ -271,6 +289,17 @@ struct EditorViewState
   float drag_cursor_y = 0.0f;
   int drag_hover_row = -1;
   int drag_hover_col = -1;
+  bool drag_over_delete = false;
+
+  // Custom hardware-styled right-click / dropdown menu.
+  bool ctx_menu_open = false;
+  int ctx_menu_row = -1;
+  int ctx_menu_col = -1;
+  RectF ctx_menu_rect{};
+  std::vector<ContextMenuItem> ctx_menu_items;
+  int ctx_menu_hover_idx = -1;
+  int ctx_menu_scroll = 0;
+  int ctx_menu_max_visible = 10;
 };
 
 class Painter

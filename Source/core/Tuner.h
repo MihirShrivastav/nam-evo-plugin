@@ -23,13 +23,18 @@ struct TunerResult
 class Tuner
 {
 public:
-  static constexpr int kRingSize = 4096;
+  static constexpr int kRingSize = 8192;
   static constexpr int kMask = kRingSize - 1;
 
   void prepare(double sample_rate) noexcept;
   void reset() noexcept;
 
-  void set_enabled(bool enabled) noexcept { enabled_.store(enabled, std::memory_order_relaxed); }
+  void set_enabled(bool enabled) noexcept
+  {
+    const bool prev = enabled_.exchange(enabled, std::memory_order_relaxed);
+    if (prev && !enabled)
+      reset_smoothing();
+  }
   [[nodiscard]] bool enabled() const noexcept { return enabled_.load(std::memory_order_relaxed); }
 
   void set_a4_hz(float a4_hz) noexcept { a4_hz_.store(a4_hz, std::memory_order_relaxed); }
@@ -44,10 +49,25 @@ public:
   static TunerResult analyze_buffer(const float* samples, int count, double sample_rate, float a4_hz = 440.0f);
 
 private:
+  void reset_smoothing() const noexcept;
+
   double sample_rate_ = 48000.0;
   std::array<float, kRingSize> ring_{};
   std::atomic<int> write_pos_{0};
   std::atomic<bool> enabled_{false};
   std::atomic<float> a4_hz_{440.0f};
+
+  // UI-thread temporal smoothing state (median filter + EMA + note hysteresis + hold).
+  mutable std::array<float, 5> freq_hist_{};
+  mutable int freq_hist_count_ = 0;
+  mutable int freq_hist_idx_ = 0;
+  mutable bool has_lock_ = false;
+  mutable int locked_midi_ = 0;
+  mutable int candidate_midi_ = 0;
+  mutable int candidate_frames_ = 0;
+  mutable float smooth_freq_ = 0.0f;
+  mutable float smooth_cents_ = 0.0f;
+  mutable float smooth_clarity_ = 0.0f;
+  mutable int hold_frames_ = 0;
 };
 } // namespace namevo::core

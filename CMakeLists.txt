@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(NAMEvo VERSION 0.2.2 LANGUAGES C CXX)
+project(NAMEvo VERSION 0.2.3 LANGUAGES C CXX)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
@@ -196,8 +196,17 @@ if(NAMEVO_BUILD_PLUGIN)
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
+    $<$<BOOL:${WIN32}>:JUCE_ASIO=1>
   )
   namevo_apply_warnings(NAMEvo)
+
+  if(TARGET NAMEvo_Standalone)
+    target_sources(NAMEvo_Standalone PRIVATE Source/plugin/StandaloneApp.cpp)
+    target_compile_definitions(NAMEvo_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+    if(WIN32)
+      target_link_libraries(NAMEvo_Standalone PRIVATE dwmapi)
+    endif()
+  endif()
 
   target_link_libraries(NAMEvo PRIVATE
     nam_evo_core

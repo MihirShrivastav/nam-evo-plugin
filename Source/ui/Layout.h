@@ -85,14 +85,18 @@ struct Layout
   static constexpr RectF abBRect() noexcept        { return {426.0f, 24.0f, 32.0f, 28.0f}; }
 
   // Center horizontal IN / OUT meter strip in top bar + Single Master Mute right after meters.
-  static constexpr RectF topInMeterRect() noexcept  { return {482.0f, 22.0f, 316.0f, 14.0f}; }
-  static constexpr RectF topOutMeterRect() noexcept { return {482.0f, 40.0f, 316.0f, 14.0f}; }
-  static constexpr RectF topMuteRect() noexcept     { return {810.0f, 22.0f, 34.0f, 32.0f}; }
+  static constexpr RectF topInMeterRect(bool standalone = false) noexcept  { return {482.0f, 22.0f, standalone ? 276.0f : 316.0f, 14.0f}; }
+  static constexpr RectF topOutMeterRect(bool standalone = false) noexcept { return {482.0f, 40.0f, standalone ? 276.0f : 316.0f, 14.0f}; }
+  static constexpr RectF topMuteRect(bool standalone = false) noexcept     { return {standalone ? 770.0f : 810.0f, 22.0f, 34.0f, 32.0f}; }
 
-  // Right utility button (Tuner) + compact telemetry readouts in top bar.
-  static constexpr RectF tunerPillRect() noexcept   { return {854.0f, 22.0f, 34.0f, 32.0f}; }
-  static constexpr RectF lufsPillRect() noexcept    { return {896.0f, 22.0f, 100.0f, 32.0f}; }
-  static constexpr RectF cpuPillRect() noexcept     { return {1004.0f, 22.0f, 84.0f, 32.0f}; }
+  // Right utility buttons (Tuner + optional Standalone Audio Settings) + compact telemetry readouts.
+  static constexpr RectF tunerPillRect(bool standalone = false) noexcept   { return {standalone ? 814.0f : 854.0f, 22.0f, 34.0f, 32.0f}; }
+  static constexpr RectF lufsPillRect(bool standalone = false) noexcept    { return {standalone ? 856.0f : 896.0f, 22.0f, 100.0f, 32.0f}; }
+  static constexpr RectF cpuPillRect(bool standalone = false) noexcept     { return {standalone ? 964.0f : 1004.0f, 22.0f, 84.0f, 32.0f}; }
+  static constexpr RectF settingsPillRect() noexcept                       { return {1056.0f, 22.0f, 34.0f, 32.0f}; }
+
+  // Drag-and-drop delete target zone shown at bottom of signal chain while dragging a block.
+  static constexpr RectF dragDeleteZoneRect() noexcept                     { return {450.0f, 376.0f, 220.0f, 34.0f}; }
 
   // Compact IN / OUT chain pills (centered on Row A wire, plus Row B pills in true Stereo mode).
   static constexpr RectF inputNodeRect() noexcept   { return {40.0f, kRowAY + 16.0f, 64.0f, 32.0f}; }
@@ -207,7 +211,7 @@ struct Layout
 
   // Floating overlay sheet bounds.
   static constexpr RectF librarySheetRect() noexcept  { return {14.0f, 76.0f, 1092.0f, 552.0f}; }
-  static constexpr RectF tunerSheetRect() noexcept    { return {760.0f, 76.0f, 346.0f, 174.0f}; }
+  static constexpr RectF tunerSheetRect() noexcept    { return {646.0f, 76.0f, 460.0f, 226.0f}; }
   static constexpr RectF cpuSheetRect() noexcept      { return {760.0f, 76.0f, 346.0f, 224.0f}; }
   static constexpr RectF templateSheetRect() noexcept { return {146.0f, 76.0f, 438.0f, 476.0f}; }
   static constexpr RectF t3kSheetRect() noexcept      { return {14.0f, 76.0f, 1092.0f, 552.0f}; }

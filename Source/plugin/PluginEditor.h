@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <set>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -41,6 +42,16 @@ public:
                          const juce::String& preset_title = {});
   void refresh_state();
 
+  // Optional Standalone host callback for the Top Bar Audio Settings gear icon.
+  void set_standalone_settings_callback(std::function<void()> cb)
+  {
+    on_open_audio_settings_ = std::move(cb);
+    state_.is_standalone = (on_open_audio_settings_ != nullptr);
+    if (state_.is_standalone)
+      setResizable(false, false); // Standalone OS window handles resizing natively (no double corner grip).
+    repaint();
+  }
+
 private:
   enum class DragMode { None, Knob, Block, SplitHandle, MergeHandle };
 
@@ -60,6 +71,8 @@ private:
   void toggle_t3k_favorite(int tone_id, bool want_fav);
   void load_t3k_model(const T3kModelItem& model);
   void handle_pill_click(const juce::String& id);
+  void open_slot_context_menu(int row, int col, float px, float py);
+  void handle_context_menu_action(const juce::String& id);
   void open_folder_picker();
   void open_single_file_picker();
   void step_slot_asset(int path, int slot, int delta);
@@ -85,6 +98,19 @@ private:
   int template_idx_ = 0;
   int iface_preset_idx_ = 0;
   juce::uint32 t3k_caret_reset_ms_ = 0;
+
+  // Smoothed / peak-hold numeric dB meter readout state (keeps bars fast at 60 Hz, numbers readable at ~6 Hz).
+  float hold_top_db_ = -120.0f;
+  float hold_peak_l_db_ = -120.0f;
+  float hold_peak_r_db_ = -120.0f;
+  float smooth_rms_db_ = -120.0f;
+  int hold_top_frames_ = 0;
+  int hold_l_frames_ = 0;
+  int hold_r_frames_ = 0;
+  int meter_text_tick_ = 0;
+
+  std::set<juce::String> expanded_library_dirs_;
+  std::function<void()> on_open_audio_settings_;
 
   std::unique_ptr<juce::FileChooser> folder_chooser_;
 
