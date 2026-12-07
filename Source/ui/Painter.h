@@ -48,6 +48,9 @@ struct KnobView
   bool dragging = false;
   bool disabled = false;
   bool has_card = true;
+  bool editing = false;
+  juce::String edit_text{};
+  bool edit_select_all = false;
 };
 
 enum class PillIcon
@@ -300,6 +303,11 @@ struct EditorViewState
   int ctx_menu_hover_idx = -1;
   int ctx_menu_scroll = 0;
   int ctx_menu_max_visible = 10;
+
+  // Global floating toast notification (e.g., unsupported A1 NAM model warning).
+  juce::String global_toast{};
+  int global_toast_ticks = 0;
+  bool global_toast_warning = false;
 };
 
 class Painter

@@ -290,6 +290,40 @@ void Painter::paint_all(juce::Graphics& g, const Fonts& fonts, const EditorViewS
   if (st.open_overlay != OverlayKind::None)
     paint_overlay(g, fonts, st);
 
+  // Global floating toast pill (visible over both main canvas and browser overlays).
+  if (st.global_toast_ticks > 0 && st.global_toast.isNotEmpty())
+  {
+    const float alpha = std::clamp(static_cast<float>(st.global_toast_ticks) / 35.0f, 0.0f, 1.0f);
+    const auto f = fonts.sans(13.0f, 600);
+    const float tw = std::ceil(juce::GlyphArrangement::getStringWidth(f, st.global_toast));
+    const float pw = std::clamp(tw + 52.0f, 220.0f, Layout::kWidth - 64.0f);
+    const float ph = 36.0f;
+    const RectF tr{(Layout::kWidth - pw) * 0.5f, 84.0f, pw, ph};
+
+    g.setColour(juce::Colours::black.withAlpha(0.55f * alpha));
+    g.fillRoundedRectangle(tr.x + 2.0f, tr.y + 4.0f, tr.w, tr.h, 10.0f);
+
+    g.setColour(col(st.global_toast_warning ? 0xFF1A1612 : 0xFF161616).withAlpha(0.97f * alpha));
+    g.fillRoundedRectangle(to_juce(tr), 10.0f);
+
+    const uint32_t accent = st.global_toast_warning ? palette::gold : palette::green;
+    g.setColour(col(accent).withAlpha(0.85f * alpha));
+    g.drawRoundedRectangle(to_juce(tr), 10.0f, 1.2f);
+
+    // Crisp warning / info badge circle + "!" mark.
+    const float ix = tr.x + 19.0f;
+    const float iy = tr.cy();
+    g.setColour(col(accent).withAlpha(0.18f * alpha));
+    g.fillEllipse(ix - 8.5f, iy - 8.5f, 17.0f, 17.0f);
+    g.setColour(col(accent).withAlpha(alpha));
+    g.setFont(fonts.sans(12.0f, 600));
+    draw_crisp_text(g, st.global_toast_warning ? "!" : "i", {ix - 8.0f, iy - 8.0f, 16.0f, 16.0f}, juce::Justification::centred);
+
+    g.setColour(col(palette::text).withAlpha(alpha));
+    g.setFont(f);
+    draw_crisp_text(g, st.global_toast, {tr.x + 34.0f, tr.y, tr.w - 46.0f, tr.h}, juce::Justification::centredLeft);
+  }
+
   // Custom hardware-styled right-click / dropdown menu on top of everything.
   if (st.ctx_menu_open && !st.ctx_menu_items.empty())
   {
@@ -501,9 +535,40 @@ void Painter::draw_knob(juce::Graphics& g, const Fonts& fonts, const KnobView& k
   g.drawLine(px0, py0, px1, py1, 1.8f);
 
   // Hierarchical 5-step typography: Value (16.0 px SemiBold) + Label (14.5 px Medium).
-  g.setColour(col(palette::text).withAlpha(alpha));
-  g.setFont(fonts.sans(palette::type::value, 600));
-  draw_crisp_text(g, k.value_text, {r.x + 2.0f, r.bottom() - 50.0f, r.w - 4.0f, 20.0f}, juce::Justification::centred);
+  const RectF val_r{r.x + 2.0f, r.bottom() - 50.0f, r.w - 4.0f, 20.0f};
+  if (k.editing)
+  {
+    const RectF box{r.x + 6.0f, r.bottom() - 52.0f, r.w - 12.0f, 22.0f};
+    g.setColour(col(0xFF0E0E0E));
+    g.fillRoundedRectangle(to_juce(box), 5.0f);
+    g.setColour(col(k.accent != 0 ? k.accent : 0xFF888888).withAlpha(0.85f));
+    g.drawRoundedRectangle(to_juce(box), 5.0f, 1.2f);
+
+    const auto f = fonts.sans(14.0f, 600);
+    g.setFont(f);
+    const float tw = juce::GlyphArrangement::getStringWidth(f, k.edit_text);
+    if (k.edit_select_all && k.edit_text.isNotEmpty())
+    {
+      const float hw = std::min(box.w - 8.0f, tw + 6.0f);
+      g.setColour(col(0xFF3A3A3A));
+      g.fillRoundedRectangle(box.cx() - hw * 0.5f, box.y + 3.0f, hw, box.h - 6.0f, 3.0f);
+    }
+    g.setColour(col(palette::text));
+    draw_crisp_text(g, k.edit_text, {box.x + 3.0f, box.y, box.w - 6.0f, box.h}, juce::Justification::centred);
+
+    if (!k.edit_select_all)
+    {
+      const float cx_caret = std::min(box.right() - 5.0f, box.cx() + tw * 0.5f + 1.5f);
+      g.setColour(col(palette::text));
+      g.fillRect(cx_caret, box.y + 4.0f, 1.4f, box.h - 8.0f);
+    }
+  }
+  else
+  {
+    g.setColour(col(palette::text).withAlpha(alpha));
+    g.setFont(fonts.sans(palette::type::value, 600));
+    draw_crisp_text(g, k.value_text, to_juce(val_r), juce::Justification::centred);
+  }
 
   g.setColour(col(palette::textSub).withAlpha(alpha));
   g.setFont(fonts.sans(palette::type::control, 500));

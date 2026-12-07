@@ -83,6 +83,7 @@ public:
   [[nodiscard]] bool active_preset_is_user() const noexcept { return active_preset_is_user_; }
   [[nodiscard]] bool preset_dirty() const noexcept { return preset_dirty_; }
   void mark_preset_dirty() noexcept { preset_dirty_ = true; }
+  [[nodiscard]] juce::String consume_pending_toast();
 
   // Smart Auto Phase Align (offline IR-to-IR if both paths have IRs and no NAMs,
   // otherwise arms 300 ms live capture and runs cross-correlation on worker thread).
@@ -226,6 +227,7 @@ private:
   std::array<std::array<std::vector<float>, core::SignalGraph::kMaxBlocksPerPath>, core::SignalGraph::kMaxRows> slot_ir_waveforms_{};
   core::AlignmentResult last_phase_result_{};
   bool phase_auto_apply_ = true;
+  juce::String pending_toast_;
 
   int active_ab_ = 0;
   std::array<RigPreset, 2> ab_snapshots_{};

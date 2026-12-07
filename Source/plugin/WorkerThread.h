@@ -27,6 +27,7 @@ struct LoadedNamResult
   std::shared_ptr<const namturbo::Model> model;
   std::optional<double> fallback_loudness_lufs;
   std::string error;
+  bool unsupported_arch = false;
 };
 
 struct LoadedIrResult

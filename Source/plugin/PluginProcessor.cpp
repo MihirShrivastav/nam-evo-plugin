@@ -553,6 +553,11 @@ void NamEvoAudioProcessor::load_nam_async(int path, int slot, const juce::String
       std::lock_guard<std::mutex> lock(state_mutex_);
       if (slot_asset_paths_[static_cast<std::size_t>(res.path)][static_cast<std::size_t>(res.slot)] == file_path)
         slot_asset_paths_[static_cast<std::size_t>(res.path)][static_cast<std::size_t>(res.slot)].clear();
+      const auto fname = juce::File(file_path).getFileNameWithoutExtension();
+      if (res.unsupported_arch)
+        pending_toast_ = "\"" + fname + "\" is not a NAM A2 model - NAM Evo only supports A2 captures.";
+      else if (!res.error.empty())
+        pending_toast_ = "Could not load \"" + fname + "\": " + juce::String(res.error);
       return;
     }
 
@@ -816,6 +821,14 @@ core::AlignmentResult NamEvoAudioProcessor::last_phase_result() const
 {
   std::lock_guard<std::mutex> lock(state_mutex_);
   return last_phase_result_;
+}
+
+juce::String NamEvoAudioProcessor::consume_pending_toast()
+{
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  juce::String out = pending_toast_;
+  pending_toast_.clear();
+  return out;
 }
 
 void NamEvoAudioProcessor::apply_alignment_to_apvts(const core::AlignmentResult& res)

@@ -84,6 +84,8 @@ void WorkerThread::enqueue_load_nam(int path, int slot, std::string file_path,
     catch (const namturbo::Error& e)
     {
       res.error = e.what();
+      res.unsupported_arch = (e.code() == namturbo::ErrorCode::NotA2 ||
+                              e.code() == namturbo::ErrorCode::UnsupportedShape);
     }
     catch (const std::exception& e)
     {
