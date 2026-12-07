@@ -6,10 +6,15 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+  add_compile_options(/MP)
+endif()
 
 option(NAMEVO_WERROR "Treat warnings as errors in NAM Evo targets" OFF)
 option(NAMEVO_BUILD_PLUGIN "Build JUCE VST3 and Standalone plugin targets" ON)
 option(NAMEVO_BUILD_TESTS "Build automated unit tests" ON)
+option(NAMEVO_BUILD_SNAPSHOT_TOOL "Build optional UI screenshot generator tool" OFF)
 
 include(FetchContent)
 
@@ -72,6 +77,24 @@ function(namevo_apply_warnings target)
       target_compile_options(${target} PRIVATE -Werror)
     endif()
   endif()
+endfunction()
+
+# Helper to apply strict warnings ONLY to our own source files on JUCE targets
+# (so JUCE's vendored C/C++ libraries like opusfile/libwebp/harfbuzz don't inherit -Werror).
+function(namevo_apply_source_warnings)
+  set(flags "")
+  if(MSVC)
+    list(APPEND flags /W4 /utf-8 /FS)
+    if(NAMEVO_WERROR)
+      list(APPEND flags /WX)
+    endif()
+  else()
+    list(APPEND flags -Wall -Wextra)
+    if(NAMEVO_WERROR)
+      list(APPEND flags -Werror)
+    endif()
+  endif()
+  set_source_files_properties(${ARGN} PROPERTIES COMPILE_OPTIONS "${flags}")
 endfunction()
 
 # -------------------------------------------------------------------------------------------------
@@ -155,9 +178,16 @@ if(NAMEVO_BUILD_PLUGIN)
       Source/ui/icons/t3k_logo.png
   )
 
+  set(NAMEVO_PLUGIN_FORMATS VST3 Standalone)
+  if(UNIX AND NOT APPLE)
+    list(APPEND NAMEVO_PLUGIN_FORMATS LV2)
+  endif()
+
   juce_add_plugin(NAMEvo
     COMPANY_NAME "Mihir Shrivastava"
     BUNDLE_ID "com.mihirshrivastava.namevo"
+    LV2URI "https://github.com/MihirShrivastav/nam-evo-plugin"
+    NEEDS_CURL TRUE
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
@@ -165,7 +195,7 @@ if(NAMEVO_BUILD_PLUGIN)
     COPY_PLUGIN_AFTER_BUILD FALSE
     PLUGIN_MANUFACTURER_CODE "Mshr"
     PLUGIN_CODE "NmEv"
-    FORMATS VST3 Standalone
+    FORMATS ${NAMEVO_PLUGIN_FORMATS}
     PRODUCT_NAME "NAM Evo"
   )
 
@@ -193,15 +223,24 @@ if(NAMEVO_BUILD_PLUGIN)
 
   target_compile_features(NAMEvo PRIVATE cxx_std_20)
   target_compile_definitions(NAMEvo PUBLIC
-    JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
+    $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_WEB_BROWSER=0>
+    $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_USE_CURL=0>
+    $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
+    $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_ALSA=1>
+    $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_JACK=1>
+    JUCE_USE_FLAC=0
+    JUCE_USE_OGGVORBIS=0
+    JUCE_USE_OPUS=0
+    JUCE_USE_MP3AUDIOFORMAT=0
+    JUCE_USE_WINDOWS_MEDIA_FORMAT=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     $<$<BOOL:${WIN32}>:JUCE_ASIO=1>
   )
-  namevo_apply_warnings(NAMEvo)
+  namevo_apply_source_warnings(${NAMEVO_PLUGIN_SOURCES})
 
   if(TARGET NAMEvo_Standalone)
     target_sources(NAMEvo_Standalone PRIVATE Source/plugin/StandaloneApp.cpp)
+    namevo_apply_source_warnings(Source/plugin/StandaloneApp.cpp)
     target_compile_definitions(NAMEvo_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
     if(WIN32)
       target_link_libraries(NAMEvo_Standalone PRIVATE dwmapi)
@@ -218,51 +257,37 @@ if(NAMEVO_BUILD_PLUGIN)
   )
 
   if(NAMEVO_BUILD_TESTS)
-    juce_add_console_app(nam_evo_plugin_smoke PRODUCT_NAME "nam_evo_plugin_smoke")
-    target_sources(nam_evo_plugin_smoke PRIVATE
-      Tests/PluginSmoke.cpp
-      ${NAMEVO_PLUGIN_SOURCES}
-    )
+    # Link directly against NAMEvo (SharedCode) so JUCE and plugin sources are compiled ONCE,
+    # not recompiled from scratch for every test executable.
+    add_executable(nam_evo_plugin_smoke Tests/PluginSmoke.cpp)
     target_compile_features(nam_evo_plugin_smoke PRIVATE cxx_std_20)
+    target_include_directories(nam_evo_plugin_smoke PRIVATE
+      "${CMAKE_CURRENT_LIST_DIR}/Source"
+      $<TARGET_PROPERTY:NAMEvo,INCLUDE_DIRECTORIES>
+    )
     target_compile_definitions(nam_evo_plugin_smoke PRIVATE
-      JUCE_WEB_BROWSER=0
-      JUCE_USE_CURL=0
-      JUCE_STANDALONE_APPLICATION=1
+      $<TARGET_PROPERTY:NAMEvo,COMPILE_DEFINITIONS>
     )
-    namevo_apply_warnings(nam_evo_plugin_smoke)
-    target_link_libraries(nam_evo_plugin_smoke PRIVATE
-      nam_evo_core
-      NamEvoAssets
-      juce::juce_audio_utils
-      juce::juce_audio_processors
-      juce::juce_gui_basics
-      juce::juce_recommended_config_flags
-    )
+    namevo_apply_source_warnings(Tests/PluginSmoke.cpp)
+    target_link_libraries(nam_evo_plugin_smoke PRIVATE NAMEvo)
     if(NAMEVO_TEST_MODEL)
       add_test(NAME nam_evo_plugin COMMAND nam_evo_plugin_smoke "${NAMEVO_TEST_MODEL}")
     else()
       add_test(NAME nam_evo_plugin COMMAND nam_evo_plugin_smoke)
     endif()
 
-    juce_add_console_app(nam_evo_ui_snapshot PRODUCT_NAME "nam_evo_ui_snapshot")
-    target_sources(nam_evo_ui_snapshot PRIVATE
-      Tests/UiSnapshot.cpp
-      ${NAMEVO_PLUGIN_SOURCES}
-    )
-    target_compile_features(nam_evo_ui_snapshot PRIVATE cxx_std_20)
-    target_compile_definitions(nam_evo_ui_snapshot PRIVATE
-      JUCE_WEB_BROWSER=0
-      JUCE_USE_CURL=0
-      JUCE_STANDALONE_APPLICATION=1
-    )
-    namevo_apply_warnings(nam_evo_ui_snapshot)
-    target_link_libraries(nam_evo_ui_snapshot PRIVATE
-      nam_evo_core
-      NamEvoAssets
-      juce::juce_audio_utils
-      juce::juce_audio_processors
-      juce::juce_gui_basics
-      juce::juce_recommended_config_flags
-    )
+    if(NAMEVO_BUILD_SNAPSHOT_TOOL)
+      add_executable(nam_evo_ui_snapshot Tests/UiSnapshot.cpp)
+      target_compile_features(nam_evo_ui_snapshot PRIVATE cxx_std_20)
+      target_include_directories(nam_evo_ui_snapshot PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/Source"
+        $<TARGET_PROPERTY:NAMEvo,INCLUDE_DIRECTORIES>
+      )
+      target_compile_definitions(nam_evo_ui_snapshot PRIVATE
+        $<TARGET_PROPERTY:NAMEvo,COMPILE_DEFINITIONS>
+      )
+      namevo_apply_source_warnings(Tests/UiSnapshot.cpp)
+      target_link_libraries(nam_evo_ui_snapshot PRIVATE NAMEvo)
+    endif()
   endif()
 endif()

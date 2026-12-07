@@ -2725,23 +2725,23 @@ void NamEvoAudioProcessorEditor::open_slot_context_menu(int row, int col, float 
 
   if (!card.enabled)
   {
-    state_.ctx_menu_items.push_back({"ctx_add_nam",  "+ Add NAM Block",  false, false, true});
-    state_.ctx_menu_items.push_back({"ctx_add_ir",   "+ Add IR Block",   false, false, true});
-    state_.ctx_menu_items.push_back({"ctx_add_gate", "+ Add Gate Block", false, false, true});
+    state_.ctx_menu_items.push_back({"ctx_add_nam",  "+ Add NAM Block",  false, false, true, ""});
+    state_.ctx_menu_items.push_back({"ctx_add_ir",   "+ Add IR Block",   false, false, true, ""});
+    state_.ctx_menu_items.push_back({"ctx_add_gate", "+ Add Gate Block", false, false, true, ""});
   }
   else
   {
-    state_.ctx_menu_items.push_back({"ctx_bypass", card.bypassed ? "Enable Block" : "Bypass Block", false, !card.bypassed, true});
+    state_.ctx_menu_items.push_back({"ctx_bypass", card.bypassed ? "Enable Block" : "Bypass Block", false, !card.bypassed, true, ""});
     if (card.kind == core::BlockKind::Nam || card.kind == core::BlockKind::Ir)
     {
       const bool muted = get_param_val(ap, pid(card.kind == core::BlockKind::Ir ? "ir_mute" : "nam_mute")) > 0.5f;
-      state_.ctx_menu_items.push_back({"ctx_mute", muted ? "Unmute Block" : "Mute Block", false, muted, true});
-      state_.ctx_menu_items.push_back({"ctx_browse_local", card.kind == core::BlockKind::Ir ? "Browse Local IRs..." : "Browse Local NAMs...", false, false, true});
-      state_.ctx_menu_items.push_back({"ctx_browse_t3k", "Browse TONE3000...", false, false, true});
+      state_.ctx_menu_items.push_back({"ctx_mute", muted ? "Unmute Block" : "Mute Block", false, muted, true, ""});
+      state_.ctx_menu_items.push_back({"ctx_browse_local", card.kind == core::BlockKind::Ir ? "Browse Local IRs..." : "Browse Local NAMs...", false, false, true, ""});
+      state_.ctx_menu_items.push_back({"ctx_browse_t3k", "Browse TONE3000...", false, false, true, ""});
       if (card.has_asset)
-        state_.ctx_menu_items.push_back({"ctx_clear", card.kind == core::BlockKind::Ir ? "Unload IR" : "Unload Model", false, false, true});
+        state_.ctx_menu_items.push_back({"ctx_clear", card.kind == core::BlockKind::Ir ? "Unload IR" : "Unload Model", false, false, true, ""});
     }
-    state_.ctx_menu_items.push_back({"ctx_delete", "Delete Block", true, false, true});
+    state_.ctx_menu_items.push_back({"ctx_delete", "Delete Block", true, false, true, ""});
   }
 
   constexpr float kW = 176.0f;

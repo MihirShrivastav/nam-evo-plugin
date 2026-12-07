@@ -208,7 +208,7 @@ void T3kClient::load_persisted_state()
     if (o->hasProperty("username"))
       username_ = o->getProperty("username").toString();
     if (o->hasProperty("expires_at_ms"))
-      token_expires_at_ms_ = static_cast<int64_t>(o->getProperty("expires_at_ms"));
+      token_expires_at_ms_ = static_cast<juce::int64>(o->getProperty("expires_at_ms"));
   }
 }
 
@@ -348,7 +348,7 @@ bool T3kClient::refresh_token_locked()
       access_token_ = o->getProperty("access_token").toString();
       if (o->hasProperty("refresh_token"))
         refresh_token_ = o->getProperty("refresh_token").toString();
-      const int64_t exp_sec = o->hasProperty("expires_in") ? static_cast<int64_t>(o->getProperty("expires_in")) : 3600;
+      const juce::int64 exp_sec = o->hasProperty("expires_in") ? static_cast<juce::int64>(o->getProperty("expires_in")) : 3600;
       token_expires_at_ms_ = juce::Time::currentTimeMillis() + exp_sec * 1000;
       return true;
     }
@@ -513,7 +513,7 @@ void T3kClient::start_oauth_login(std::function<void(bool, const juce::String&)>
           username_ = u->getProperty("username").toString();
       }
       need_user_fetch = username_.isEmpty();
-      const int64_t exp_sec = o->hasProperty("expires_in") ? static_cast<int64_t>(o->getProperty("expires_in")) : 3600;
+      const juce::int64 exp_sec = o->hasProperty("expires_in") ? static_cast<juce::int64>(o->getProperty("expires_in")) : 3600;
       token_expires_at_ms_ = juce::Time::currentTimeMillis() + exp_sec * 1000;
     }
 

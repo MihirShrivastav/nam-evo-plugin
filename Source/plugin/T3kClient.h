@@ -156,7 +156,7 @@ private:
   juce::String refresh_token_;
   juce::String username_;
   juce::String last_status_;
-  int64_t token_expires_at_ms_ = 0;
+  juce::int64 token_expires_at_ms_ = 0;
 
   std::map<int, juce::Image> thumb_cache_;
   std::map<int, bool> thumb_inflight_;

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0)"
+        description: "Release tag (e.g. v0.2.4)"
         required: true
-        default: "v0.1.0"
+        default: "v0.2.4"
 
 permissions:
   contents: write
@@ -45,7 +45,7 @@ jobs:
       - name: Run Tests
         run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Package Portable Archives & Windows Installer
+      - name: Package Windows Archives & Installer
         shell: pwsh
         run: |
           $tag = "${{ steps.ver.outputs.tag }}"
@@ -96,52 +96,198 @@ jobs:
             Write-Warning "Inno Setup (ISCC) not found on runner; skipping Setup.exe."
           }
 
-          # 4. SHA-256 Checksums
-          Get-ChildItem "dist\*" -File | Sort-Object Name | ForEach-Object {
-            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$h  $($_.Name)"
-          } | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding UTF8
+          Get-ChildItem "dist"
 
-          # 5. Extract matching version section from CHANGELOG.md into dist\release_notes.md
-          $changelogSection = ""
-          if (Test-Path "CHANGELOG.md") {
-            $lines = Get-Content "CHANGELOG.md" -Encoding UTF8
-            $inSection = $false
-            $buf = New-Object System.Collections.Generic.List[string]
-            foreach ($line in $lines) {
-              if ($line -match "^## \[$([regex]::Escape($ver))\]") {
-                $inSection = $true
-                continue
-              }
-              if ($inSection -and $line -match "^## \[") {
-                break
-              }
-              if ($inSection) {
-                $buf.Add($line)
-              }
-            }
-            $changelogSection = ($buf -join "`n").Trim()
-          }
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          path: |
+            dist/*.exe
+            dist/*.zip
 
-          $notes = ""
-          if ($changelogSection) {
-            $notes += "## What's New in $tag`n`n$changelogSection`n`n"
-          }
-          $notes += @"
-          ## Downloads (Windows x64)
-          - **Installer (recommended):** ``NAM-Evo-$tag-Windows-x64-Setup.exe`` — installs the VST3 plugin into ``C:\Program Files\Common Files\VST3\`` and/or the Standalone app into Program Files.
-          - **Portable VST3:** ``NAM-Evo-$tag-Windows-x64-VST3.zip`` — unzip ``NAM Evo.vst3`` into ``C:\Program Files\Common Files\VST3\``.
-          - **Portable Standalone:** ``NAM-Evo-$tag-Windows-x64-Standalone.zip`` — unzip and run ``NAM Evo.exe`` directly.
+  build-linux:
+    name: Build & Package Linux x64 (VST3 + LV2 + Standalone)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
 
-          > **Ableton Live HiDPI Tip:** Right-click **NAM Evo** in Ableton's plugin browser and uncheck **Auto-Scale Plugin Window** for crisp native laptop DPI scaling.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux JUCE Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            pkg-config \
+            libasound2-dev \
+            libjack-jackd2-dev \
+            libcurl4-openssl-dev \
+            libfreetype-dev \
+            libfontconfig1-dev \
+            libx11-dev \
+            libxcomposite-dev \
+            libxcursor-dev \
+            libxext-dev \
+            libxinerama-dev \
+            libxrandr-dev \
+            libxrender-dev \
+            libgtk-3-dev \
+            xvfb
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: linux-gcc-22.04
+          max-size: 500M
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DNAMEVO_WERROR=ON
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build Release
+        run: cmake --build build --parallel
+
+      - name: Run Tests
+        run: xvfb-run -a ctest --test-dir build --output-on-failure
+
+      - name: Package Linux Archives
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          mkdir -p dist stage_vst3 stage_lv2 stage_standalone
+
+          sed 's/^          //' > INSTALL.txt <<EOF
+          NAM Evo ${TAG} (Linux x64)
+          ========================
+
+          VST3 Plugin:
+            Copy "NAM Evo.vst3" into:
+              ~/.vst3/
+            Then rescan plugins in your DAW (REAPER, Bitwig, Ardour, Carla, Waveform, etc.).
+
+          LV2 Plugin:
+            Copy "NAM Evo.lv2" into:
+              ~/.lv2/
+            Then rescan plugins in Ardour, Carla, Jalv, or any LV2 host.
+
+          Standalone App:
+            Run "./NAM Evo" directly (supports PipeWire-JACK, JACK, and ALSA).
+            Open Audio Settings from the top-right gear icon.
+
+          Requirements:
+            - 64-bit Linux (glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Arch, Fedora, Mint, etc.)
+            - x86-64 CPU with AVX2 and FMA
+            - libcurl4 (for TONE3000 cloud browser)
+            - NAM A2 models (.nam)
+          EOF
+
+          # 1. VST3 tar.gz
+          cp -r "build/NAMEvo_artefacts/Release/VST3/NAM Evo.vst3" "stage_vst3/NAM Evo.vst3"
+          cp INSTALL.txt stage_vst3/INSTALL.txt
+          tar -czf "dist/NAM-Evo-${TAG}-Linux-x64-VST3.tar.gz" -C stage_vst3 .
+
+          # 2. LV2 tar.gz
+          cp -r "build/NAMEvo_artefacts/Release/LV2/NAM Evo.lv2" "stage_lv2/NAM Evo.lv2"
+          cp INSTALL.txt stage_lv2/INSTALL.txt
+          tar -czf "dist/NAM-Evo-${TAG}-Linux-x64-LV2.tar.gz" -C stage_lv2 .
+
+          # 3. Standalone tar.gz
+          cp "build/NAMEvo_artefacts/Release/Standalone/NAM Evo" "stage_standalone/NAM Evo"
+          chmod +x "stage_standalone/NAM Evo"
+          cp INSTALL.txt stage_standalone/INSTALL.txt
+          tar -czf "dist/NAM-Evo-${TAG}-Linux-x64-Standalone.tar.gz" -C stage_standalone .
+
+          ls -lh dist
+
+      - name: Upload Linux Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-dist
+          path: dist/*.tar.gz
+
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-linux]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate Checksums & Release Notes
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          VER="${{ steps.ver.outputs.version }}"
+
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+
+          CHANGELOG_SECTION=$(awk -v ver="$VER" '
+            $0 ~ "^## \\[" ver "\\]" { in_sec=1; next }
+            in_sec && /^## \[/ { exit }
+            in_sec { print }
+          ' CHANGELOG.md)
+
+          {
+            if [ -n "$CHANGELOG_SECTION" ]; then
+              echo "## What's New in ${TAG}"
+              echo ""
+              echo "$CHANGELOG_SECTION"
+              echo ""
+            fi
+            sed 's/^          //' <<EOF
+          ## Downloads
+
+          ### Windows x64
+          - **Installer (recommended):** \`NAM-Evo-${TAG}-Windows-x64-Setup.exe\` — installs the VST3 plugin into \`C:\Program Files\Common Files\VST3\\\` and/or the Standalone app into Program Files.
+          - **Portable VST3:** \`NAM-Evo-${TAG}-Windows-x64-VST3.zip\` — unzip \`NAM Evo.vst3\` into \`C:\Program Files\Common Files\VST3\\\`.
+          - **Portable Standalone:** \`NAM-Evo-${TAG}-Windows-x64-Standalone.zip\` — unzip and run \`NAM Evo.exe\` directly.
+
+          > **Ableton Live HiDPI Tip (Windows):** Right-click **NAM Evo** in Ableton's plugin browser and uncheck **Auto-Scale Plugin Window** for crisp native laptop DPI scaling.
+
+          ### Linux x64 (Ubuntu 22.04+ / Debian 12+ / Arch / Fedora)
+          - **VST3:** \`NAM-Evo-${TAG}-Linux-x64-VST3.tar.gz\` — extract \`NAM Evo.vst3\` into \`~/.vst3/\`.
+          - **LV2:** \`NAM-Evo-${TAG}-Linux-x64-LV2.tar.gz\` — extract \`NAM Evo.lv2\` into \`~/.lv2/\`.
+          - **Standalone:** \`NAM-Evo-${TAG}-Linux-x64-Standalone.tar.gz\` — extract and run \`./NAM Evo\` (supports PipeWire-JACK, JACK, and ALSA).
 
           ### Requirements
-          - Windows 10 / 11 (64-bit) with an **x86-64 AVX2 + FMA** CPU
-          - **NAM A2** models (``.nam``)
-          "@
-          Set-Content -Path "dist\release_notes.md" -Value $notes -Encoding UTF8
+          - Windows 10/11 (64-bit) or Linux x64 (glibc 2.35+) with an **x86-64 AVX2 + FMA** CPU
+          - **NAM A2** models (\`.nam\`)
+          EOF
+          } > dist/release_notes.md
 
-          Get-ChildItem "dist"
+          ls -lh dist
+          cat dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -153,4 +299,5 @@ jobs:
           files: |
             dist/*.exe
             dist/*.zip
+            dist/*.tar.gz
             dist/SHA256SUMS.txt
