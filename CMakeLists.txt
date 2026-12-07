@@ -7,6 +7,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+  add_compile_options(/MP)
+endif()
 
 option(NAMEVO_WERROR "Treat warnings as errors in NAM Evo targets" OFF)
 option(NAMEVO_BUILD_PLUGIN "Build JUCE VST3 and Standalone plugin targets" ON)
@@ -225,6 +228,11 @@ if(NAMEVO_BUILD_PLUGIN)
     $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
     $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_ALSA=1>
     $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_JACK=1>
+    JUCE_USE_FLAC=0
+    JUCE_USE_OGGVORBIS=0
+    JUCE_USE_OPUS=0
+    JUCE_USE_MP3AUDIOFORMAT=0
+    JUCE_USE_WINDOWS_MEDIA_FORMAT=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     $<$<BOOL:${WIN32}>:JUCE_ASIO=1>
   )
@@ -249,27 +257,19 @@ if(NAMEVO_BUILD_PLUGIN)
   )
 
   if(NAMEVO_BUILD_TESTS)
-    juce_add_console_app(nam_evo_plugin_smoke PRODUCT_NAME "nam_evo_plugin_smoke" NEEDS_CURL TRUE)
-    target_sources(nam_evo_plugin_smoke PRIVATE
-      Tests/PluginSmoke.cpp
-      ${NAMEVO_PLUGIN_SOURCES}
-    )
+    # Link directly against NAMEvo (SharedCode) so JUCE and plugin sources are compiled ONCE,
+    # not recompiled from scratch for every test executable.
+    add_executable(nam_evo_plugin_smoke Tests/PluginSmoke.cpp)
     target_compile_features(nam_evo_plugin_smoke PRIVATE cxx_std_20)
+    target_include_directories(nam_evo_plugin_smoke PRIVATE
+      "${CMAKE_CURRENT_LIST_DIR}/Source"
+      $<TARGET_PROPERTY:NAMEvo,INCLUDE_DIRECTORIES>
+    )
     target_compile_definitions(nam_evo_plugin_smoke PRIVATE
-      $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_WEB_BROWSER=0>
-      $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_USE_CURL=0>
-      $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
-      JUCE_STANDALONE_APPLICATION=1
+      $<TARGET_PROPERTY:NAMEvo,COMPILE_DEFINITIONS>
     )
     namevo_apply_source_warnings(Tests/PluginSmoke.cpp)
-    target_link_libraries(nam_evo_plugin_smoke PRIVATE
-      nam_evo_core
-      NamEvoAssets
-      juce::juce_audio_utils
-      juce::juce_audio_processors
-      juce::juce_gui_basics
-      juce::juce_recommended_config_flags
-    )
+    target_link_libraries(nam_evo_plugin_smoke PRIVATE NAMEvo)
     if(NAMEVO_TEST_MODEL)
       add_test(NAME nam_evo_plugin COMMAND nam_evo_plugin_smoke "${NAMEVO_TEST_MODEL}")
     else()
@@ -277,27 +277,17 @@ if(NAMEVO_BUILD_PLUGIN)
     endif()
 
     if(NAMEVO_BUILD_SNAPSHOT_TOOL)
-      juce_add_console_app(nam_evo_ui_snapshot PRODUCT_NAME "nam_evo_ui_snapshot" NEEDS_CURL TRUE)
-      target_sources(nam_evo_ui_snapshot PRIVATE
-        Tests/UiSnapshot.cpp
-        ${NAMEVO_PLUGIN_SOURCES}
-      )
+      add_executable(nam_evo_ui_snapshot Tests/UiSnapshot.cpp)
       target_compile_features(nam_evo_ui_snapshot PRIVATE cxx_std_20)
+      target_include_directories(nam_evo_ui_snapshot PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/Source"
+        $<TARGET_PROPERTY:NAMEvo,INCLUDE_DIRECTORIES>
+      )
       target_compile_definitions(nam_evo_ui_snapshot PRIVATE
-        $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_WEB_BROWSER=0>
-        $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_USE_CURL=0>
-        $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
-        JUCE_STANDALONE_APPLICATION=1
+        $<TARGET_PROPERTY:NAMEvo,COMPILE_DEFINITIONS>
       )
       namevo_apply_source_warnings(Tests/UiSnapshot.cpp)
-      target_link_libraries(nam_evo_ui_snapshot PRIVATE
-        nam_evo_core
-        NamEvoAssets
-        juce::juce_audio_utils
-        juce::juce_audio_processors
-        juce::juce_gui_basics
-        juce::juce_recommended_config_flags
-      )
+      target_link_libraries(nam_evo_ui_snapshot PRIVATE NAMEvo)
     endif()
   endif()
 endif()

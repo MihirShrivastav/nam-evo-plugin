@@ -800,7 +800,7 @@ public:
     player_.setProcessor(processor_.get());
     device_manager_.addAudioCallback(&player_);
 
-    if (auto* raw_ed = processor_->createEditorIfNeeded())
+    if (auto* raw_ed = processor_->createEditorAndMakeActive())
     {
       if (auto* evo_ed = dynamic_cast<NamEvoAudioProcessorEditor*>(raw_ed))
         evo_ed->set_standalone_settings_callback([this] { open_audio_settings(); });
