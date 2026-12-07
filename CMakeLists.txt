@@ -6,6 +6,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(NAMEVO_WERROR "Treat warnings as errors in NAM Evo targets" OFF)
 option(NAMEVO_BUILD_PLUGIN "Build JUCE VST3 and Standalone plugin targets" ON)
@@ -155,9 +156,15 @@ if(NAMEVO_BUILD_PLUGIN)
       Source/ui/icons/t3k_logo.png
   )
 
+  set(NAMEVO_PLUGIN_FORMATS VST3 Standalone)
+  if(UNIX AND NOT APPLE)
+    list(APPEND NAMEVO_PLUGIN_FORMATS LV2)
+  endif()
+
   juce_add_plugin(NAMEvo
     COMPANY_NAME "Mihir Shrivastava"
     BUNDLE_ID "com.mihirshrivastava.namevo"
+    LV2URI "https://github.com/MihirShrivastav/nam-evo-plugin"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
@@ -165,7 +172,7 @@ if(NAMEVO_BUILD_PLUGIN)
     COPY_PLUGIN_AFTER_BUILD FALSE
     PLUGIN_MANUFACTURER_CODE "Mshr"
     PLUGIN_CODE "NmEv"
-    FORMATS VST3 Standalone
+    FORMATS ${NAMEVO_PLUGIN_FORMATS}
     PRODUCT_NAME "NAM Evo"
   )
 
@@ -191,10 +198,15 @@ if(NAMEVO_BUILD_PLUGIN)
 
   target_sources(NAMEvo PRIVATE ${NAMEVO_PLUGIN_SOURCES})
 
+  set(NAMEVO_LINUX_CURL $<IF:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>,1,0>)
+
   target_compile_features(NAMEvo PRIVATE cxx_std_20)
   target_compile_definitions(NAMEvo PUBLIC
     JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
+    JUCE_USE_CURL=${NAMEVO_LINUX_CURL}
+    $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
+    $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_ALSA=1>
+    $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_JACK=1>
     JUCE_VST3_CAN_REPLACE_VST2=0
     $<$<BOOL:${WIN32}>:JUCE_ASIO=1>
   )
@@ -226,7 +238,8 @@ if(NAMEVO_BUILD_PLUGIN)
     target_compile_features(nam_evo_plugin_smoke PRIVATE cxx_std_20)
     target_compile_definitions(nam_evo_plugin_smoke PRIVATE
       JUCE_WEB_BROWSER=0
-      JUCE_USE_CURL=0
+      JUCE_USE_CURL=${NAMEVO_LINUX_CURL}
+      $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
       JUCE_STANDALONE_APPLICATION=1
     )
     namevo_apply_warnings(nam_evo_plugin_smoke)
@@ -252,7 +265,8 @@ if(NAMEVO_BUILD_PLUGIN)
     target_compile_features(nam_evo_ui_snapshot PRIVATE cxx_std_20)
     target_compile_definitions(nam_evo_ui_snapshot PRIVATE
       JUCE_WEB_BROWSER=0
-      JUCE_USE_CURL=0
+      JUCE_USE_CURL=${NAMEVO_LINUX_CURL}
+      $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
       JUCE_STANDALONE_APPLICATION=1
     )
     namevo_apply_warnings(nam_evo_ui_snapshot)
