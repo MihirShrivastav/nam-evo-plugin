@@ -165,6 +165,7 @@ if(NAMEVO_BUILD_PLUGIN)
     COMPANY_NAME "Mihir Shrivastava"
     BUNDLE_ID "com.mihirshrivastava.namevo"
     LV2URI "https://github.com/MihirShrivastav/nam-evo-plugin"
+    NEEDS_CURL TRUE
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
@@ -198,12 +199,10 @@ if(NAMEVO_BUILD_PLUGIN)
 
   target_sources(NAMEvo PRIVATE ${NAMEVO_PLUGIN_SOURCES})
 
-  set(NAMEVO_LINUX_CURL $<IF:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>,1,0>)
-
   target_compile_features(NAMEvo PRIVATE cxx_std_20)
   target_compile_definitions(NAMEvo PUBLIC
-    JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=${NAMEVO_LINUX_CURL}
+    $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_WEB_BROWSER=0>
+    $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_USE_CURL=0>
     $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
     $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_ALSA=1>
     $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_JACK=1>
@@ -230,15 +229,15 @@ if(NAMEVO_BUILD_PLUGIN)
   )
 
   if(NAMEVO_BUILD_TESTS)
-    juce_add_console_app(nam_evo_plugin_smoke PRODUCT_NAME "nam_evo_plugin_smoke")
+    juce_add_console_app(nam_evo_plugin_smoke PRODUCT_NAME "nam_evo_plugin_smoke" NEEDS_CURL TRUE)
     target_sources(nam_evo_plugin_smoke PRIVATE
       Tests/PluginSmoke.cpp
       ${NAMEVO_PLUGIN_SOURCES}
     )
     target_compile_features(nam_evo_plugin_smoke PRIVATE cxx_std_20)
     target_compile_definitions(nam_evo_plugin_smoke PRIVATE
-      JUCE_WEB_BROWSER=0
-      JUCE_USE_CURL=${NAMEVO_LINUX_CURL}
+      $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_WEB_BROWSER=0>
+      $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_USE_CURL=0>
       $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
       JUCE_STANDALONE_APPLICATION=1
     )
@@ -257,15 +256,15 @@ if(NAMEVO_BUILD_PLUGIN)
       add_test(NAME nam_evo_plugin COMMAND nam_evo_plugin_smoke)
     endif()
 
-    juce_add_console_app(nam_evo_ui_snapshot PRODUCT_NAME "nam_evo_ui_snapshot")
+    juce_add_console_app(nam_evo_ui_snapshot PRODUCT_NAME "nam_evo_ui_snapshot" NEEDS_CURL TRUE)
     target_sources(nam_evo_ui_snapshot PRIVATE
       Tests/UiSnapshot.cpp
       ${NAMEVO_PLUGIN_SOURCES}
     )
     target_compile_features(nam_evo_ui_snapshot PRIVATE cxx_std_20)
     target_compile_definitions(nam_evo_ui_snapshot PRIVATE
-      JUCE_WEB_BROWSER=0
-      JUCE_USE_CURL=${NAMEVO_LINUX_CURL}
+      $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_WEB_BROWSER=0>
+      $<$<NOT:$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>>:JUCE_USE_CURL=0>
       $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
       JUCE_STANDALONE_APPLICATION=1
     )
