@@ -2,6 +2,21 @@
 
 All notable changes to **NAM Evo** are documented in this file.
 
+## [0.2.4] - 2026-12-07
+
+### Added
+- **Linux x64 Support (VST3 + LV2 + Standalone):** First official Linux x64 release built on Ubuntu 22.04 (`glibc 2.35+` for compatibility across Ubuntu 22.04/24.04, Debian 12+, Arch, Fedora, Mint, and Pop!_OS), packaged as portable `.tar.gz` archives:
+  - **VST3** (`NAM Evo.vst3`) for REAPER, Bitwig, Ardour, Carla, Waveform, and other Linux DAWs
+  - **LV2** (`NAM Evo.lv2`) for Ardour, Carla, Jalv, and LV2 hosts
+  - **Standalone** (`NAM Evo`) with native **PipeWire-JACK / JACK** (`JUCE_JACK=1`) and **ALSA** (`JUCE_ALSA=1`) support
+- **TONE3000 HTTPS on Linux:** Enabled lazy-loaded `libcurl` (`NEEDS_CURL` + `JUCE_LOAD_CURL_SYMBOLS_LAZILY=1`) so TONE3000 OAuth sign-in, browsing, and downloads work out of the box on Linux without hard-binding a specific `libcurl` SONAME.
+
+### Improved
+- **Build & Binary Optimization:** Eliminated redundant JUCE recompilation across targets, disabled unused JUCE audio codecs (`FLAC`, `Ogg`, `Opus`, `MP3`, `WindowsMedia`) for faster builds and smaller binaries, and upgraded Linux CI & Release pipelines to `Ninja` + `ccache`.
+
+### Fixed
+- **Linux GCC Compatibility:** Fixed LP64 `juce::int64` ↔ `juce::var` conversions in `T3kClient`, initialized `ContextMenuItem::right_label`, and replaced deprecated `createEditorIfNeeded()` with `createEditorAndMakeActive()` in `StandaloneApp`.
+
 ## [0.2.3] - 2026-12-04
 
 ### Added

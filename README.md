@@ -10,13 +10,21 @@ The DSP engine (`Source/core/`) is pure C++20 with no JUCE dependency, linking o
 
 ## Download & Install
 
-Prebuilt Windows x64 binaries are published on the [Releases](https://github.com/MihirShrivastav/nam-evo-plugin/releases/latest) page (statically linked against the MSVC runtime — no Visual C++ Redistributable required):
+Prebuilt **Windows x64** and **Linux x64** binaries are published on the [Releases](https://github.com/MihirShrivastav/nam-evo-plugin/releases/latest) page:
 
+### Windows x64 *(statically linked against MSVC runtime — no VC++ Redistributable required)*
 | Package | Contents | Install |
 |---|---|---|
 | `NAM-Evo-vX.Y.Z-Windows-x64-Setup.exe` | VST3 + Standalone installer | Run the installer and select VST3, Standalone, or both. |
 | `NAM-Evo-vX.Y.Z-Windows-x64-VST3.zip` | Portable `NAM Evo.vst3` | Unzip `NAM Evo.vst3` into `C:\Program Files\Common Files\VST3\` and rescan in your DAW. |
-| `NAM-Evo-vX.Y.Z-Windows-x64-Standalone.zip` | Portable `NAM Evo.exe` | Unzip and run `NAM Evo.exe` directly. |
+| `NAM-Evo-vX.Y.Z-Windows-x64-Standalone.zip` | Portable `NAM Evo.exe` | Unzip and run `NAM Evo.exe` directly (supports ASIO, WASAPI, DirectSound). |
+
+### Linux x64 *(Ubuntu 22.04+ / Debian 12+ / Arch / Fedora — glibc 2.35+)*
+| Package | Contents | Install |
+|---|---|---|
+| `NAM-Evo-vX.Y.Z-Linux-x64-VST3.tar.gz` | Portable `NAM Evo.vst3` | Extract `NAM Evo.vst3` into `~/.vst3/` and rescan in your DAW. |
+| `NAM-Evo-vX.Y.Z-Linux-x64-LV2.tar.gz` | Portable `NAM Evo.lv2` | Extract `NAM Evo.lv2` into `~/.lv2/` and rescan in Ardour, Carla, or any LV2 host. |
+| `NAM-Evo-vX.Y.Z-Linux-x64-Standalone.tar.gz` | Portable `NAM Evo` | Extract and run `./NAM Evo` (supports PipeWire-JACK, JACK, and ALSA). |
 
 > **Ableton Live HiDPI note (Windows):** Ableton enables *Auto-Scale Plugin Window* by default on newly scanned VST3 plugins, which stretches the UI with bitmap scaling on 125%–150% laptop displays. Right-click **NAM Evo** in Ableton's plugin browser, uncheck **Auto-Scale Plugin Window**, and reopen the plugin window for native HiDPI vector rendering.
 
