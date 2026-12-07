@@ -31,8 +31,23 @@ void test_knob_logic()
         "Dragging up 90 px increases norm by 0.5");
   check(KnobLogic::apply_drag(0.1f, 500.0f, false) == 0.0f,
         "Dragging down clamps at 0.0");
-  check(std::abs(KnobLogic::apply_drag(0.5f, -70.0f, true) - 0.6f) < 1e-4f,
-        "Fine mode (Shift) scales drag sensitivity by ~4x");
+  check(std::abs(KnobLogic::apply_drag(0.5f, -120.0f, true) - 0.6f) < 1e-4f,
+        "Fine mode (Shift) scales drag sensitivity by ~6.7x");
+  check(std::abs(KnobLogic::apply_wheel(0.5f, 0.25f, false) - 0.53f) < 1e-4f,
+        "Normal mouse wheel notch increases norm by 0.03");
+  check(std::abs(KnobLogic::apply_wheel(0.5f, -0.25f, true) - 0.495f) < 1e-4f,
+        "Fine Shift mouse wheel notch decreases norm by 0.005");
+  float parsed = 0.0f;
+  check(KnobLogic::parse_value("-6.5 dB", -24.0f, 24.0f, false, false, parsed) && std::abs(parsed - (-6.5f)) < 1e-4f,
+        "parse_value parses dB strings");
+  check(KnobLogic::parse_value("2.5k", 20.0f, 20000.0f, false, false, parsed) && std::abs(parsed - 2500.0f) < 1e-3f,
+        "parse_value scales kHz suffix");
+  check(KnobLogic::parse_value("75%", 0.0f, 1.0f, true, false, parsed) && std::abs(parsed - 0.75f) < 1e-4f,
+        "parse_value converts percent to 0..1");
+  check(KnobLogic::parse_value("L85", -1.0f, 1.0f, false, true, parsed) && std::abs(parsed - (-0.85f)) < 1e-4f,
+        "parse_value parses pan L85");
+  check(KnobLogic::parse_value("C", -1.0f, 1.0f, false, true, parsed) && std::abs(parsed) < 1e-4f,
+        "parse_value parses pan C");
   check(KnobLogic::format_db(-120.0f) == "-INF", "format_db(-120) -> -INF");
   check(KnobLogic::format_hz(4500.0f) == "4.50 kHz", "format_hz(4500) -> 4.50 kHz");
   check(KnobLogic::format_pan(0.0f) == "C", "format_pan(0) -> C");

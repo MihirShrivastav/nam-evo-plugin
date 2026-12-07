@@ -146,6 +146,14 @@ void NamEvoAudioProcessorEditor::refresh_state()
   state_.preset_active_path = processor_.active_preset_file().getFullPathName();
   if (state_.preset_toast_ticks > 0)
     --state_.preset_toast_ticks;
+  if (state_.global_toast_ticks > 0)
+    --state_.global_toast_ticks;
+  if (const auto pending_toast = processor_.consume_pending_toast(); pending_toast.isNotEmpty())
+  {
+    state_.global_toast = pending_toast;
+    state_.global_toast_ticks = 300; // ~5 s at 60 Hz with smooth fade-out
+    state_.global_toast_warning = true;
+  }
 
   state_.t3k_signed_in = processor_.t3k().is_signed_in();
   state_.t3k_signing_in = processor_.t3k().is_signing_in();
@@ -496,6 +504,12 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
     k.dragging = (dragging_param_ == pid);
     k.disabled = disabled;
     k.has_card = has_card;
+    k.editing = (editing_knob_param_ == pid);
+    if (k.editing)
+    {
+      k.edit_text = editing_knob_text_;
+      k.edit_select_all = editing_knob_select_all_;
+    }
     state_.inspector_knobs.push_back(std::move(k));
     return state_.inspector_knobs.back().rect;
   };
@@ -1251,6 +1265,28 @@ void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
 void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
 {
   const auto pt = to_design(e.position);
+
+  // If a knob's inline value editor is open, clicking inside it clears select-all;
+  // clicking anywhere else commits the typed value before continuing.
+  if (editing_knob_param_.isNotEmpty())
+  {
+    for (const auto& k : state_.inspector_knobs)
+    {
+      if (k.param_id == editing_knob_param_)
+      {
+        const RectF val_box{k.rect.x + 4.0f, k.rect.bottom() - 52.0f, k.rect.w - 8.0f, 24.0f};
+        if (val_box.contains(pt.x, pt.y))
+        {
+          editing_knob_select_all_ = false;
+          refresh_state();
+          repaint();
+          return;
+        }
+        break;
+      }
+    }
+    commit_knob_edit();
+  }
 
   // 0. Handle custom hardware-styled right-click / dropdown menu first.
   if (state_.ctx_menu_open)
@@ -2251,6 +2287,14 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
   {
     if (knob.rect.contains(pt.x, pt.y))
     {
+      const RectF val_box{knob.rect.x + 4.0f, knob.rect.bottom() - 52.0f, knob.rect.w - 8.0f, 24.0f};
+      if (e.mods.isPopupMenu() || val_box.contains(pt.x, pt.y))
+      {
+        begin_knob_edit(knob);
+        return;
+      }
+      if (editing_knob_param_.isNotEmpty())
+        commit_knob_edit();
       drag_mode_ = DragMode::Knob;
       dragging_param_ = knob.param_id;
       drag_start_y_ = pt.y;
@@ -2259,6 +2303,9 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
       return;
     }
   }
+
+  if (editing_knob_param_.isNotEmpty())
+    commit_knob_edit();
 }
 
 void NamEvoAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e)
@@ -2269,6 +2316,8 @@ void NamEvoAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e)
   {
     const float dy = pt.y - drag_start_y_;
     const float next = KnobLogic::apply_drag(drag_start_norm_, dy, e.mods.isShiftDown());
+    drag_start_y_ = pt.y;
+    drag_start_norm_ = next;
     set_param_norm(processor_.apvts(), dragging_param_, next);
     processor_.mark_preset_dirty();
     refresh_state();
@@ -2432,6 +2481,19 @@ void NamEvoAudioProcessorEditor::mouseDoubleClick(const juce::MouseEvent& e)
   {
     if (knob.rect.contains(pt.x, pt.y))
     {
+      const RectF val_box{knob.rect.x + 4.0f, knob.rect.bottom() - 52.0f, knob.rect.w - 8.0f, 24.0f};
+      if (val_box.contains(pt.x, pt.y))
+      {
+        if (editing_knob_param_ == knob.param_id)
+        {
+          editing_knob_select_all_ = true;
+          refresh_state();
+          repaint();
+        }
+        return;
+      }
+      if (editing_knob_param_.isNotEmpty())
+        cancel_knob_edit();
       set_param_norm(processor_.apvts(), knob.param_id, knob.default_norm);
       processor_.mark_preset_dirty();
       refresh_state();
@@ -2452,6 +2514,23 @@ void NamEvoAudioProcessorEditor::mouseWheelMove(const juce::MouseEvent& e, const
     state_.ctx_menu_scroll = std::clamp(state_.ctx_menu_scroll - (wheel.deltaY > 0.0f ? 2 : -2), 0, max_s);
     repaint();
     return;
+  }
+  if (state_.open_overlay == OverlayKind::None && !state_.ctx_menu_open)
+  {
+    for (const auto& knob : state_.inspector_knobs)
+    {
+      if (knob.rect.contains(pt.x, pt.y))
+      {
+        if (editing_knob_param_.isNotEmpty())
+          cancel_knob_edit();
+        const float next = KnobLogic::apply_wheel(knob.norm, wheel.deltaY, e.mods.isShiftDown());
+        set_param_norm(processor_.apvts(), knob.param_id, next);
+        processor_.mark_preset_dirty();
+        refresh_state();
+        repaint();
+        return;
+      }
+    }
   }
   if (state_.open_overlay == OverlayKind::Library)
   {
@@ -2492,6 +2571,63 @@ void NamEvoAudioProcessorEditor::mouseWheelMove(const juce::MouseEvent& e, const
 
 bool NamEvoAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
 {
+  if (editing_knob_param_.isNotEmpty())
+  {
+    if (key == juce::KeyPress::escapeKey)
+    {
+      cancel_knob_edit();
+      return true;
+    }
+    if (key == juce::KeyPress::returnKey)
+    {
+      commit_knob_edit();
+      return true;
+    }
+    if (key == juce::KeyPress('a', juce::ModifierKeys::commandModifier, 0))
+    {
+      editing_knob_select_all_ = true;
+      refresh_state();
+      repaint();
+      return true;
+    }
+    if (key == juce::KeyPress('v', juce::ModifierKeys::commandModifier, 0))
+    {
+      editing_knob_text_ = juce::SystemClipboard::getTextFromClipboard().trim().substring(0, 16);
+      editing_knob_select_all_ = false;
+      refresh_state();
+      repaint();
+      return true;
+    }
+    if (key == juce::KeyPress::backspaceKey || key == juce::KeyPress::deleteKey)
+    {
+      if (editing_knob_select_all_)
+        editing_knob_text_.clear();
+      else
+        editing_knob_text_ = editing_knob_text_.dropLastCharacters(1);
+      editing_knob_select_all_ = false;
+      refresh_state();
+      repaint();
+      return true;
+    }
+    const auto ch = key.getTextCharacter();
+    if (ch >= 32 && ch < 127)
+    {
+      if (editing_knob_select_all_)
+      {
+        editing_knob_text_ = juce::String::charToString(ch);
+        editing_knob_select_all_ = false;
+      }
+      else if (editing_knob_text_.length() < 16)
+      {
+        editing_knob_text_ += juce::String::charToString(ch);
+      }
+      refresh_state();
+      repaint();
+      return true;
+    }
+    return true;
+  }
+
   if (state_.ctx_menu_open && key == juce::KeyPress::escapeKey)
   {
     state_.ctx_menu_open = false;
@@ -2710,6 +2846,68 @@ bool NamEvoAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
     return true;
   }
   return false;
+}
+
+void NamEvoAudioProcessorEditor::begin_knob_edit(const ui::KnobView& knob)
+{
+  editing_knob_param_ = knob.param_id;
+  editing_knob_is_pct_ = knob.value_text.contains("%");
+  editing_knob_is_pan_ = knob.label.containsIgnoreCase("Pan");
+  editing_knob_select_all_ = true;
+
+  juce::String init = knob.value_text.trim();
+  if (init.endsWithIgnoreCase(" kHz"))
+    init = init.dropLastCharacters(4).trim() + "k";
+  else if (init.endsWithIgnoreCase(" Hz"))
+    init = init.dropLastCharacters(3).trim();
+  else if (init.endsWithIgnoreCase(" dBu"))
+    init = init.dropLastCharacters(4).trim();
+  else if (init.endsWithIgnoreCase(" dB"))
+    init = init.dropLastCharacters(3).trim();
+  else if (init.endsWithIgnoreCase(" ms"))
+    init = init.dropLastCharacters(3).trim();
+  else if (init.endsWith("%"))
+    init = init.dropLastCharacters(1).trim();
+  if (init.startsWith("+"))
+    init = init.substring(1);
+
+  editing_knob_text_ = init;
+  grabKeyboardFocus();
+  refresh_state();
+  repaint();
+}
+
+void NamEvoAudioProcessorEditor::commit_knob_edit()
+{
+  if (editing_knob_param_.isEmpty())
+    return;
+
+  if (auto* param = processor_.apvts().getParameter(editing_knob_param_))
+  {
+    const auto& range = param->getNormalisableRange();
+    float plain_val = 0.0f;
+    if (KnobLogic::parse_value(editing_knob_text_.toStdString(), range.start, range.end,
+                               editing_knob_is_pct_, editing_knob_is_pan_, plain_val))
+    {
+      set_param_plain(processor_.apvts(), editing_knob_param_, plain_val);
+      processor_.mark_preset_dirty();
+    }
+  }
+
+  editing_knob_param_.clear();
+  editing_knob_text_.clear();
+  editing_knob_select_all_ = false;
+  refresh_state();
+  repaint();
+}
+
+void NamEvoAudioProcessorEditor::cancel_knob_edit()
+{
+  editing_knob_param_.clear();
+  editing_knob_text_.clear();
+  editing_knob_select_all_ = false;
+  refresh_state();
+  repaint();
 }
 
 void NamEvoAudioProcessorEditor::open_slot_context_menu(int row, int col, float px, float py)

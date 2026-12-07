@@ -73,6 +73,9 @@ private:
   void handle_pill_click(const juce::String& id);
   void open_slot_context_menu(int row, int col, float px, float py);
   void handle_context_menu_action(const juce::String& id);
+  void begin_knob_edit(const ui::KnobView& knob);
+  void commit_knob_edit();
+  void cancel_knob_edit();
   void open_folder_picker();
   void open_single_file_picker();
   void step_slot_asset(int path, int slot, int delta);
@@ -93,6 +96,13 @@ private:
   float drag_start_norm_ = 0.0f;
   int pending_drag_row_ = -1;
   int pending_drag_col_ = -1;
+
+  // Inline knob value editor state.
+  juce::String editing_knob_param_;
+  juce::String editing_knob_text_;
+  bool editing_knob_select_all_ = false;
+  bool editing_knob_is_pct_ = false;
+  bool editing_knob_is_pan_ = false;
 
   // Active template index for < / > stepping in top bar, and interface calibration preset index.
   int template_idx_ = 0;
