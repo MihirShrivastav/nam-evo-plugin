@@ -162,7 +162,7 @@ struct ContextMenuItem
   bool destructive = false;
   bool checked = false;
   bool enabled = true;
-  juce::String right_label;
+  juce::String right_label{};
 };
 
 struct EditorViewState
