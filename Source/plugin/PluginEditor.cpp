@@ -36,13 +36,27 @@ float get_param_default_norm(juce::AudioProcessorValueTreeState& apvts, const ju
 void set_param_norm(juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float norm)
 {
   if (auto* p = apvts.getParameter(id))
+  {
+    p->beginChangeGesture();
+    p->setValueNotifyingHost(std::clamp(norm, 0.0f, 1.0f));
+    p->endChangeGesture();
+  }
+}
+
+void set_param_norm_drag(juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float norm)
+{
+  if (auto* p = apvts.getParameter(id))
     p->setValueNotifyingHost(std::clamp(norm, 0.0f, 1.0f));
 }
 
 void set_param_plain(juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float plain)
 {
   if (auto* p = apvts.getParameter(id))
+  {
+    p->beginChangeGesture();
     p->setValueNotifyingHost(p->convertTo0to1(plain));
+    p->endChangeGesture();
+  }
 }
 
 void toggle_bool_param(juce::AudioProcessorValueTreeState& apvts, const juce::String& id)
@@ -155,6 +169,23 @@ void NamEvoAudioProcessorEditor::refresh_state()
     state_.global_toast_warning = true;
   }
 
+  // Poll lock-free MIDI Tuner toggle & MIDI Learn completion.
+  if (processor_.consume_midi_tuner_toggle())
+    state_.open_overlay = (state_.open_overlay == OverlayKind::Tuner) ? OverlayKind::None : OverlayKind::Tuner;
+
+  juce::String midi_bound_msg;
+  if (processor_.midi_mapper().poll_learn_completion(midi_bound_msg))
+  {
+    state_.global_toast = midi_bound_msg;
+    state_.global_toast_ticks = 220;
+    state_.global_toast_warning = false;
+  }
+  state_.midi_learning = processor_.midi_mapper().is_learning();
+  state_.midi_learn_target_label = state_.midi_learning ? processor_.midi_mapper().learn_request().display_name : juce::String{};
+  state_.midi_pc_switches_presets = processor_.midi_mapper().pc_switches_presets();
+  if (state_.open_overlay == OverlayKind::Midi)
+    state_.midi_bindings = processor_.midi_mapper().bindings();
+
   state_.t3k_signed_in = processor_.t3k().is_signed_in();
   state_.t3k_signing_in = processor_.t3k().is_signing_in();
   state_.t3k_has_client_id = processor_.t3k().has_client_id();
@@ -243,8 +274,8 @@ void NamEvoAudioProcessorEditor::refresh_state()
   state_.gate_tel = eng.noise_gate_telemetry();
   state_.limiter_gr_db = eng.safety_limiter().gain_reduction_db();
   state_.limiter_enabled = get_param_val(ap, "safety_limiter") > 0.5f;
-  state_.input_muted = get_param_val(ap, "input_mute") > 0.5f;
-  state_.output_muted = get_param_val(ap, "output_mute") > 0.5f;
+  state_.input_muted = get_param_val(ap, "input_mute") < 0.5f;
+  state_.output_muted = get_param_val(ap, "output_mute") < 0.5f;
   state_.meter_mode_db = get_param_val(ap, "meter_mode") > 0.5f;
   state_.matching_lr = eng.is_matching_lr();
   state_.gate_enabled = get_param_val(ap, "gate_on") > 0.5f;
@@ -269,19 +300,19 @@ void NamEvoAudioProcessorEditor::refresh_state()
 
       if (cv.kind == core::BlockKind::Nam)
       {
-        cv.bypassed = get_param_val(ap, NamEvoAudioProcessor::slot_param_id(p, s, "nam_byp")) > 0.5f;
+        cv.bypassed = get_param_val(ap, NamEvoAudioProcessor::slot_param_id(p, s, "nam_byp")) < 0.5f;
         cv.title = cv.has_asset ? juce::File(path_str).getFileNameWithoutExtension() : "Load .nam model...";
         cv.subtitle = "";
       }
       else if (cv.kind == core::BlockKind::Ir)
       {
-        cv.bypassed = get_param_val(ap, NamEvoAudioProcessor::slot_param_id(p, s, "ir_byp")) > 0.5f;
+        cv.bypassed = get_param_val(ap, NamEvoAudioProcessor::slot_param_id(p, s, "ir_byp")) < 0.5f;
         cv.title = cv.has_asset ? juce::File(path_str).getFileNameWithoutExtension() : "Load .wav IR...";
         cv.subtitle = "";
       }
       else
       {
-        cv.bypassed = get_param_val(ap, NamEvoAudioProcessor::slot_param_id(p, s, "gate_byp")) > 0.5f;
+        cv.bypassed = get_param_val(ap, NamEvoAudioProcessor::slot_param_id(p, s, "gate_byp")) < 0.5f;
         cv.title = "Gate Block";
         cv.subtitle = "";
       }
@@ -568,8 +599,8 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
       const int qual = static_cast<int>(std::lround(get_param_val(ap, pid("nam_qual"))));
       const bool post = get_param_val(ap, pid("nam_eq_pos")) > 0.5f;
       const bool tight = get_param_val(ap, pid("nam_tight_on")) > 0.5f;
-      const bool byp = get_param_val(ap, pid("nam_byp")) > 0.5f;
-      const bool nam_muted = get_param_val(ap, pid("nam_mute")) > 0.5f;
+      const bool byp = get_param_val(ap, pid("nam_byp")) < 0.5f;
+      const bool nam_muted = get_param_val(ap, pid("nam_mute")) < 0.5f;
 
       // Tier 1 (exact 340 px): Title + Full chip | [1x|2x|4x] capsule + Trash + Power (flush right).
       add_pill(hdr.x + 96.0f, tier1_y + 2.0f, 44.0f, 24.0f, "nam_qual",
@@ -646,8 +677,8 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
 
       const auto pid = [&](const char* suf) { return NamEvoAudioProcessor::slot_param_id(p, s, suf); };
       const bool pol = get_param_val(ap, pid("ir_pol")) > 0.5f;
-      const bool byp = get_param_val(ap, pid("ir_byp")) > 0.5f;
-      const bool ir_muted = get_param_val(ap, pid("ir_mute")) > 0.5f;
+      const bool byp = get_param_val(ap, pid("ir_byp")) < 0.5f;
+      const bool ir_muted = get_param_val(ap, pid("ir_mute")) < 0.5f;
 
       // Tier 1: Title | Phase Inv + Trash + Power (flush right at 340 px).
       const float pwr_x = hdr.right() - 28.0f;
@@ -702,7 +733,7 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
       state_.inspector_title = "Gate Block";
 
       const auto pid = [&](const char* suf) { return NamEvoAudioProcessor::slot_param_id(p, s, suf); };
-      const bool byp = get_param_val(ap, pid("gate_byp")) > 0.5f;
+      const bool byp = get_param_val(ap, pid("gate_byp")) < 0.5f;
       const bool mb = get_param_val(ap, pid("gate_mb")) > 0.5f;
       const int preset = static_cast<int>(std::lround(get_param_val(ap, pid("gate_preset"))));
       const bool raw_key = get_param_val(ap, pid("gate_raw_key")) > 0.5f;
@@ -1171,6 +1202,40 @@ void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
       }
     }
   }
+  else if (state_.open_overlay == OverlayKind::Midi)
+  {
+    const auto r = Layout::midiSheetRect();
+    if (RectF{r.right() - 36.0f, r.y + 14.0f, 22.0f, 28.0f}.contains(pt.x, pt.y)) hov = "overlay_close";
+    else if (RectF{r.right() - 294.0f, r.y + 14.0f, 168.0f, 28.0f}.contains(pt.x, pt.y)) hov = "midi_pc_toggle";
+    else if (RectF{r.right() - 118.0f, r.y + 14.0f, 76.0f, 28.0f}.contains(pt.x, pt.y)) hov = "midi_clear_all";
+    else
+    {
+      const float qy = r.y + 52.0f;
+      const char* ql_ids[5] = {"midi_ql_prev", "midi_ql_next", "midi_ql_ab", "midi_ql_tuner", "midi_ql_mute"};
+      float qx = r.x + 106.0f;
+      const float qw = (r.right() - 16.0f - qx - 24.0f) / 5.0f;
+      for (int i = 0; i < 5; ++i)
+      {
+        if (RectF{qx, qy, qw, 28.0f}.contains(pt.x, pt.y)) { hov = ql_ids[i]; break; }
+        qx += qw + 6.0f;
+      }
+      if (hov.isEmpty())
+      {
+        const RectF list_box{r.x + 16.0f, r.y + 114.0f, r.w - 32.0f, r.bottom() - (r.y + 114.0f) - 38.0f};
+        constexpr float kRowH = 38.0f;
+        const int max_rows = std::max(1, static_cast<int>((list_box.h - 10.0f) / kRowH));
+        for (int i = 0; i < max_rows; ++i)
+        {
+          const int idx = state_.midi_scroll + i;
+          if (idx >= static_cast<int>(state_.midi_bindings.size())) break;
+          const RectF row{list_box.x + 6.0f, list_box.y + 6.0f + static_cast<float>(i) * kRowH, list_box.w - 12.0f, kRowH - 4.0f};
+          if (RectF{row.x + 382.0f, row.y + 4.0f, 88.0f, row.h - 8.0f}.contains(pt.x, pt.y)) { hov = "midi_mode_" + juce::String(idx); break; }
+          if (RectF{row.right() - 104.0f, row.y + 4.0f, 64.0f, row.h - 8.0f}.contains(pt.x, pt.y)) { hov = "midi_relearn_" + juce::String(idx); break; }
+          if (RectF{row.right() - 34.0f, row.y + 4.0f, 28.0f, row.h - 8.0f}.contains(pt.x, pt.y)) { hov = "midi_del_" + juce::String(idx); break; }
+        }
+      }
+    }
+  }
   else
   {
     const bool sa = state_.is_standalone;
@@ -1182,6 +1247,7 @@ void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
     else if (Layout::abBRect().contains(pt.x, pt.y)) hov = "ab_b";
     else if (Layout::topMuteRect(sa).contains(pt.x, pt.y)) hov = "top_mute";
     else if (Layout::tunerPillRect(sa).contains(pt.x, pt.y)) hov = "top_tuner";
+    else if (Layout::midiPillRect(sa).contains(pt.x, pt.y)) hov = "top_midi";
     else if (Layout::lufsPillRect(sa).contains(pt.x, pt.y)) hov = "top_lufs";
     else if (Layout::cpuPillRect(sa).contains(pt.x, pt.y)) hov = "top_cpu";
     else if (sa && Layout::settingsPillRect().contains(pt.x, pt.y)) hov = "top_settings";
@@ -1286,6 +1352,23 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
       }
     }
     commit_knob_edit();
+  }
+
+  // 0. Handle MIDI Learn Cancel banner click if armed.
+  if (state_.midi_learning)
+  {
+    const juce::String msg = "MIDI Learn: Press a footswitch or move a CC pedal for [" +
+                             state_.midi_learn_target_label + "]   (Esc to cancel)";
+    const float tw = std::ceil(juce::GlyphArrangement::getStringWidth(fonts_.sans(13.0f, 600), msg));
+    const float pw = std::clamp(tw + 110.0f, 340.0f, Layout::kWidth - 64.0f);
+    const RectF br{(Layout::kWidth - pw) * 0.5f, 84.0f, pw, 36.0f};
+    if (RectF{br.right() - 64.0f, br.y + 5.0f, 56.0f, 26.0f}.contains(pt.x, pt.y))
+    {
+      processor_.midi_mapper().cancel_learn();
+      refresh_state();
+      repaint();
+      return;
+    }
   }
 
   // 0. Handle custom hardware-styled right-click / dropdown menu first.
@@ -1949,14 +2032,102 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
     }
   }
 
+  if (state_.open_overlay == OverlayKind::Midi)
+  {
+    const auto r = Layout::midiSheetRect();
+    if (!r.contains(pt.x, pt.y) || RectF{r.right() - 36.0f, r.y + 14.0f, 22.0f, 28.0f}.contains(pt.x, pt.y))
+    {
+      state_.open_overlay = OverlayKind::None;
+      repaint();
+      return;
+    }
+    if (RectF{r.right() - 294.0f, r.y + 14.0f, 168.0f, 28.0f}.contains(pt.x, pt.y))
+    {
+      processor_.midi_mapper().set_pc_switches_presets(!processor_.midi_mapper().pc_switches_presets());
+      refresh_state();
+      repaint();
+      return;
+    }
+    if (RectF{r.right() - 118.0f, r.y + 14.0f, 76.0f, 28.0f}.contains(pt.x, pt.y))
+    {
+      processor_.midi_mapper().clear_all();
+      state_.midi_scroll = 0;
+      refresh_state();
+      repaint();
+      return;
+    }
+
+    const float qy = r.y + 52.0f;
+    float qx = r.x + 106.0f;
+    const float qw = (r.right() - 16.0f - qx - 24.0f) / 5.0f;
+    const std::array<MidiLearnRequest, 5> qreqs = {{
+        {MidiTargetKind::PresetPrev,  "action:preset_prev", "Preset Prev", MidiMode::Toggle},
+        {MidiTargetKind::PresetNext,  "action:preset_next", "Preset Next", MidiMode::Toggle},
+        {MidiTargetKind::AbToggle,    "action:ab_toggle",   "A / B Toggle", MidiMode::Toggle},
+        {MidiTargetKind::TunerToggle, "action:tuner",       "Tuner Toggle", MidiMode::Toggle},
+        {MidiTargetKind::MasterMute,  "action:master_mute", "Master Mute", MidiMode::Toggle}
+    }};
+    for (int i = 0; i < 5; ++i)
+    {
+      if (RectF{qx, qy, qw, 28.0f}.contains(pt.x, pt.y))
+      {
+        start_midi_learn(qreqs[static_cast<std::size_t>(i)]);
+        return;
+      }
+      qx += qw + 6.0f;
+    }
+
+    const RectF list_box{r.x + 16.0f, r.y + 114.0f, r.w - 32.0f, r.bottom() - (r.y + 114.0f) - 38.0f};
+    constexpr float kRowH = 38.0f;
+    const int max_rows = std::max(1, static_cast<int>((list_box.h - 10.0f) / kRowH));
+    for (int i = 0; i < max_rows; ++i)
+    {
+      const int idx = state_.midi_scroll + i;
+      if (idx >= static_cast<int>(state_.midi_bindings.size())) break;
+      const auto b = state_.midi_bindings[static_cast<std::size_t>(idx)];
+      const RectF row{list_box.x + 6.0f, list_box.y + 6.0f + static_cast<float>(i) * kRowH, list_box.w - 12.0f, kRowH - 4.0f};
+      if (RectF{row.x + 382.0f, row.y + 4.0f, 88.0f, row.h - 8.0f}.contains(pt.x, pt.y))
+      {
+        processor_.midi_mapper().cycle_mode_at(idx);
+        refresh_state();
+        repaint();
+        return;
+      }
+      if (RectF{row.right() - 104.0f, row.y + 4.0f, 64.0f, row.h - 8.0f}.contains(pt.x, pt.y))
+      {
+        start_midi_learn({b.target_kind, b.target_id, b.display_name, b.mode});
+        return;
+      }
+      if (RectF{row.right() - 34.0f, row.y + 4.0f, 28.0f, row.h - 8.0f}.contains(pt.x, pt.y))
+      {
+        processor_.midi_mapper().remove_binding_at(idx);
+        state_.midi_scroll = std::max(0, std::min(state_.midi_scroll, static_cast<int>(processor_.midi_mapper().bindings().size()) - 1));
+        refresh_state();
+        repaint();
+        return;
+      }
+    }
+    return;
+  }
+
   // 2. Top bar actions.
   if (Layout::presetPrevRect().contains(pt.x, pt.y))
   {
+    if (e.mods.isPopupMenu())
+    {
+      start_midi_learn({MidiTargetKind::PresetPrev, "action:preset_prev", "Preset Prev", MidiMode::Toggle});
+      return;
+    }
     step_preset(-1);
     return;
   }
   if (Layout::presetNextRect().contains(pt.x, pt.y))
   {
+    if (e.mods.isPopupMenu())
+    {
+      start_midi_learn({MidiTargetKind::PresetNext, "action:preset_next", "Preset Next", MidiMode::Toggle});
+      return;
+    }
     step_preset(+1);
     return;
   }
@@ -1994,10 +2165,19 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
     }
     return;
   }
-  if (Layout::abARect().contains(pt.x, pt.y)) { processor_.set_active_ab(0); refresh_state(); repaint(); return; }
-  if (Layout::abBRect().contains(pt.x, pt.y)) { processor_.set_active_ab(1); refresh_state(); repaint(); return; }
+  if (Layout::abARect().contains(pt.x, pt.y))
+  {
+    if (e.mods.isPopupMenu()) { start_midi_learn({MidiTargetKind::AbToggle, "action:ab_toggle", "A / B Toggle", MidiMode::Toggle}); return; }
+    processor_.set_active_ab(0); refresh_state(); repaint(); return;
+  }
+  if (Layout::abBRect().contains(pt.x, pt.y))
+  {
+    if (e.mods.isPopupMenu()) { start_midi_learn({MidiTargetKind::AbToggle, "action:ab_toggle", "A / B Toggle", MidiMode::Toggle}); return; }
+    processor_.set_active_ab(1); refresh_state(); repaint(); return;
+  }
   if (Layout::topMuteRect(sa).contains(pt.x, pt.y))
   {
+    if (e.mods.isPopupMenu()) { start_midi_learn({MidiTargetKind::MasterMute, "action:master_mute", "Master Mute", MidiMode::Toggle}); return; }
     toggle_bool_param(processor_.apvts(), "output_mute");
     processor_.mark_preset_dirty();
     refresh_state();
@@ -2006,7 +2186,17 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
   }
   if (Layout::tunerPillRect(sa).contains(pt.x, pt.y))
   {
+    if (e.mods.isPopupMenu()) { start_midi_learn({MidiTargetKind::TunerToggle, "action:tuner", "Tuner Toggle", MidiMode::Toggle}); return; }
     state_.open_overlay = (state_.open_overlay == OverlayKind::Tuner) ? OverlayKind::None : OverlayKind::Tuner;
+    refresh_state();
+    repaint();
+    return;
+  }
+  if (Layout::midiPillRect(sa).contains(pt.x, pt.y))
+  {
+    state_.open_overlay = (state_.open_overlay == OverlayKind::Midi) ? OverlayKind::None : OverlayKind::Midi;
+    if (state_.open_overlay == OverlayKind::Midi)
+      grabKeyboardFocus();
     refresh_state();
     repaint();
     return;
@@ -2287,8 +2477,13 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
   {
     if (knob.rect.contains(pt.x, pt.y))
     {
+      if (e.mods.isPopupMenu())
+      {
+        open_knob_context_menu(knob, pt.x, pt.y);
+        return;
+      }
       const RectF val_box{knob.rect.x + 4.0f, knob.rect.bottom() - 52.0f, knob.rect.w - 8.0f, 24.0f};
-      if (e.mods.isPopupMenu() || val_box.contains(pt.x, pt.y))
+      if (val_box.contains(pt.x, pt.y))
       {
         begin_knob_edit(knob);
         return;
@@ -2299,6 +2494,8 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
       dragging_param_ = knob.param_id;
       drag_start_y_ = pt.y;
       drag_start_norm_ = knob.norm;
+      if (auto* p = processor_.apvts().getParameter(dragging_param_))
+        p->beginChangeGesture();
       repaint();
       return;
     }
@@ -2318,7 +2515,7 @@ void NamEvoAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e)
     const float next = KnobLogic::apply_drag(drag_start_norm_, dy, e.mods.isShiftDown());
     drag_start_y_ = pt.y;
     drag_start_norm_ = next;
-    set_param_norm(processor_.apvts(), dragging_param_, next);
+    set_param_norm_drag(processor_.apvts(), dragging_param_, next);
     processor_.mark_preset_dirty();
     refresh_state();
     repaint();
@@ -2460,6 +2657,12 @@ void NamEvoAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
     }
   }
 
+  if (drag_mode_ == DragMode::Knob && dragging_param_.isNotEmpty())
+  {
+    if (auto* p = processor_.apvts().getParameter(dragging_param_))
+      p->endChangeGesture();
+  }
+
   drag_mode_ = DragMode::None;
   dragging_param_.clear();
   pending_drag_row_ = -1;
@@ -2567,10 +2770,32 @@ void NamEvoAudioProcessorEditor::mouseWheelMove(const juce::MouseEvent& e, const
       repaint();
     }
   }
+  else if (state_.open_overlay == OverlayKind::Midi)
+  {
+    if (Layout::midiSheetRect().contains(pt.x, pt.y))
+    {
+      const int max_scroll = std::max(0, static_cast<int>(state_.midi_bindings.size()) - 7);
+      state_.midi_scroll = std::clamp(state_.midi_scroll - (wheel.deltaY > 0.0f ? 2 : -2), 0, max_scroll);
+      repaint();
+    }
+  }
 }
 
 bool NamEvoAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
 {
+  if (state_.midi_learning && key == juce::KeyPress::escapeKey)
+  {
+    processor_.midi_mapper().cancel_learn();
+    refresh_state();
+    repaint();
+    return true;
+  }
+  if (state_.open_overlay == OverlayKind::Midi && key == juce::KeyPress::escapeKey)
+  {
+    state_.open_overlay = OverlayKind::None;
+    repaint();
+    return true;
+  }
   if (editing_knob_param_.isNotEmpty())
   {
     if (key == juce::KeyPress::escapeKey)
@@ -2910,6 +3135,54 @@ void NamEvoAudioProcessorEditor::cancel_knob_edit()
   repaint();
 }
 
+void NamEvoAudioProcessorEditor::start_midi_learn(const MidiLearnRequest& req)
+{
+  processor_.midi_mapper().arm_learn(req);
+  grabKeyboardFocus();
+  refresh_state();
+  repaint();
+}
+
+juce::String NamEvoAudioProcessorEditor::block_label_for(int row, int col) const
+{
+  juce::String num = juce::String(col + 1);
+  if (state_.stereo_input)
+    num += (row == 0 ? "L" : (row == 1 ? "R" : (row == 2 ? "La" : "Ra")));
+  else if (state_.split_mode != core::SplitMode::Off)
+    num += (row == 0 ? "A" : "B");
+  return "Block " + num;
+}
+
+void NamEvoAudioProcessorEditor::open_knob_context_menu(const ui::KnobView& knob, float px, float py)
+{
+  ctx_knob_target_ = knob;
+  state_.ctx_menu_items.clear();
+  state_.ctx_menu_row = -1;
+  state_.ctx_menu_col = -1;
+  state_.ctx_menu_hover_idx = -1;
+
+  const auto mapped = processor_.midi_mapper().binding_label_for_target(knob.param_id);
+  state_.ctx_menu_items.push_back({"ctx_knob_type", "Type Value...", false, false, true, ""});
+  state_.ctx_menu_items.push_back({"ctx_knob_midi_learn",
+                                   mapped.isNotEmpty() ? "Re-learn MIDI..." : "MIDI Learn...",
+                                   false, mapped.isNotEmpty(), true, mapped});
+  if (mapped.isNotEmpty())
+    state_.ctx_menu_items.push_back({"ctx_knob_midi_clear", "Clear MIDI Mapping", true, false, true, ""});
+  state_.ctx_menu_items.push_back({"ctx_knob_reset", "Reset to Default", false, false, true, ""});
+
+  constexpr float kW = 228.0f;
+  constexpr float kPad = 6.0f;
+  constexpr float kRowH = 28.0f;
+  const float h = kPad * 2.0f + static_cast<float>(state_.ctx_menu_items.size()) * kRowH;
+  const float mx = std::clamp(px, 16.0f, Layout::kWidth - kW - 16.0f);
+  const float my = std::clamp(py - h, 16.0f, Layout::kHeight - h - 16.0f);
+  state_.ctx_menu_rect = {mx, my, kW, h};
+  state_.ctx_menu_scroll = 0;
+  state_.ctx_menu_max_visible = 10;
+  state_.ctx_menu_open = true;
+  repaint();
+}
+
 void NamEvoAudioProcessorEditor::open_slot_context_menu(int row, int col, float px, float py)
 {
   state_.ctx_menu_items.clear();
@@ -2929,11 +3202,26 @@ void NamEvoAudioProcessorEditor::open_slot_context_menu(int row, int col, float 
   }
   else
   {
+    const char* byp_suf = (card.kind == core::BlockKind::Nam) ? "nam_byp"
+                         : ((card.kind == core::BlockKind::Ir) ? "ir_byp" : "gate_byp");
+    const auto byp_midi = processor_.midi_mapper().binding_label_for_target(pid(byp_suf));
     state_.ctx_menu_items.push_back({"ctx_bypass", card.bypassed ? "Enable Block" : "Bypass Block", false, !card.bypassed, true, ""});
+    state_.ctx_menu_items.push_back({"ctx_midi_learn_byp",
+                                     byp_midi.isNotEmpty() ? "MIDI Bypass (Re-learn)" : "MIDI Learn Bypass...",
+                                     false, byp_midi.isNotEmpty(), true, byp_midi});
+    if (byp_midi.isNotEmpty())
+      state_.ctx_menu_items.push_back({"ctx_midi_clear_byp", "Clear Bypass MIDI", true, false, true, ""});
     if (card.kind == core::BlockKind::Nam || card.kind == core::BlockKind::Ir)
     {
-      const bool muted = get_param_val(ap, pid(card.kind == core::BlockKind::Ir ? "ir_mute" : "nam_mute")) > 0.5f;
+      const char* mute_suf = (card.kind == core::BlockKind::Ir) ? "ir_mute" : "nam_mute";
+      const bool muted = get_param_val(ap, pid(mute_suf)) < 0.5f;
+      const auto mute_midi = processor_.midi_mapper().binding_label_for_target(pid(mute_suf));
       state_.ctx_menu_items.push_back({"ctx_mute", muted ? "Unmute Block" : "Mute Block", false, muted, true, ""});
+      state_.ctx_menu_items.push_back({"ctx_midi_learn_mute",
+                                       mute_midi.isNotEmpty() ? "MIDI Mute (Re-learn)" : "MIDI Learn Mute...",
+                                       false, mute_midi.isNotEmpty(), true, mute_midi});
+      if (mute_midi.isNotEmpty())
+        state_.ctx_menu_items.push_back({"ctx_midi_clear_mute", "Clear Mute MIDI", true, false, true, ""});
       state_.ctx_menu_items.push_back({"ctx_browse_local", card.kind == core::BlockKind::Ir ? "Browse Local IRs..." : "Browse Local NAMs...", false, false, true, ""});
       state_.ctx_menu_items.push_back({"ctx_browse_t3k", "Browse TONE3000...", false, false, true, ""});
       if (card.has_asset)
@@ -2942,7 +3230,7 @@ void NamEvoAudioProcessorEditor::open_slot_context_menu(int row, int col, float 
     state_.ctx_menu_items.push_back({"ctx_delete", "Delete Block", true, false, true, ""});
   }
 
-  constexpr float kW = 176.0f;
+  constexpr float kW = 246.0f;
   constexpr float kPad = 6.0f;
   constexpr float kRowH = 28.0f;
   const float h = kPad * 2.0f + static_cast<float>(state_.ctx_menu_items.size()) * kRowH;
@@ -2968,6 +3256,31 @@ void NamEvoAudioProcessorEditor::handle_context_menu_action(const juce::String& 
     return;
   }
 
+  if (id == "ctx_knob_type")
+  {
+    begin_knob_edit(ctx_knob_target_);
+    return;
+  }
+  if (id == "ctx_knob_midi_learn")
+  {
+    const juce::String owner = (state_.selected_target == InspectorTarget::Slot)
+                                   ? (block_label_for(state_.selected_path, state_.selected_slot) + " ")
+                                   : (state_.inspector_title + " ");
+    start_midi_learn({MidiTargetKind::Param, ctx_knob_target_.param_id, owner + ctx_knob_target_.label, MidiMode::Continuous});
+    return;
+  }
+  if (id == "ctx_knob_midi_clear")
+  {
+    processor_.midi_mapper().remove_binding_for_target(ctx_knob_target_.param_id);
+    return;
+  }
+  if (id == "ctx_knob_reset")
+  {
+    set_param_norm(processor_.apvts(), ctx_knob_target_.param_id, ctx_knob_target_.default_norm);
+    processor_.mark_preset_dirty();
+    return;
+  }
+
   const int p = state_.ctx_menu_row;
   const int s = state_.ctx_menu_col;
   if (p < 0 || s < 0)
@@ -2976,15 +3289,26 @@ void NamEvoAudioProcessorEditor::handle_context_menu_action(const juce::String& 
   state_.selected_path = p;
   state_.selected_slot = s;
 
+  const auto pid = [&](const char* suf) { return NamEvoAudioProcessor::slot_param_id(p, s, suf); };
+  const auto& card = state_.slots[static_cast<std::size_t>(p)][static_cast<std::size_t>(s)];
+  const char* byp_suf = (card.kind == core::BlockKind::Nam) ? "nam_byp"
+                       : ((card.kind == core::BlockKind::Ir) ? "ir_byp" : "gate_byp");
+  const char* mute_suf = (card.kind == core::BlockKind::Ir) ? "ir_mute" : "nam_mute";
+
   if (id == "ctx_add_nam")        handle_pill_click("slot_add_nam");
   else if (id == "ctx_add_ir")    handle_pill_click("slot_add_ir");
   else if (id == "ctx_add_gate")  handle_pill_click("slot_add_gate");
   else if (id == "ctx_bypass")    handle_pill_click("slot_bypass");
+  else if (id == "ctx_midi_learn_byp")
+    start_midi_learn({MidiTargetKind::Param, pid(byp_suf), block_label_for(p, s) + " Bypass", MidiMode::Toggle});
+  else if (id == "ctx_midi_clear_byp")
+    processor_.midi_mapper().remove_binding_for_target(pid(byp_suf));
+  else if (id == "ctx_midi_learn_mute")
+    start_midi_learn({MidiTargetKind::Param, pid(mute_suf), block_label_for(p, s) + " Mute", MidiMode::Toggle});
+  else if (id == "ctx_midi_clear_mute")
+    processor_.midi_mapper().remove_binding_for_target(pid(mute_suf));
   else if (id == "ctx_mute")
-  {
-    const auto& card = state_.slots[static_cast<std::size_t>(p)][static_cast<std::size_t>(s)];
     handle_pill_click(card.kind == core::BlockKind::Ir ? "ir_mute" : "nam_mute");
-  }
   else if (id == "ctx_browse_local") handle_pill_click("slot_browse_local");
   else if (id == "ctx_browse_t3k")   handle_pill_click("slot_browse_t3k");
   else if (id == "ctx_clear")
@@ -3017,7 +3341,7 @@ void NamEvoAudioProcessorEditor::handle_pill_click(const juce::String& id)
   {
     set_param_plain(ap, pid("en"), 1.0f);
     set_param_plain(ap, pid("kind"), 2.0f);
-    set_param_plain(ap, pid("gate_byp"), 0.0f);
+    set_param_plain(ap, pid("gate_byp"), 1.0f);
   }
   else if (id == "slot_remove")
   {

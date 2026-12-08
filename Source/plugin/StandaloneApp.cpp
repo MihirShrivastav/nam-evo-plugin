@@ -507,8 +507,32 @@ public:
     };
 
     dm_.addChangeListener(this);
+    setup_lbl(lbl_midi_, "MIDI Input");
+    addAndMakeVisible(cb_midi_);
+    cb_midi_.onChange = [this]
+    {
+      if (rebuilding_) return;
+      const int id = cb_midi_.getSelectedId();
+      const auto devs = juce::MidiInput::getAvailableDevices();
+      if (id == 1) // None
+      {
+        for (const auto& d : devs)
+          dm_.setMidiInputDeviceEnabled(d.identifier, false);
+      }
+      else if (id == 2) // All MIDI Inputs
+      {
+        for (const auto& d : devs)
+          dm_.setMidiInputDeviceEnabled(d.identifier, true);
+      }
+      else if (id >= 3 && (id - 3) < devs.size())
+      {
+        const auto target_id = devs[id - 3].identifier;
+        for (const auto& d : devs)
+          dm_.setMidiInputDeviceEnabled(d.identifier, d.identifier == target_id);
+      }
+    };
     rebuild_from_manager();
-    setSize(510, 384);
+    setSize(510, 426);
   }
 
   ~AudioSettingsContent() override
@@ -575,6 +599,10 @@ public:
 
     lbl_inch_.setBounds(pad_x, y, lbl_w, row_h);
     layout_radios(in_ch_btns_, ctrl_x, y, ctrl_w, row_h);
+    y += row_step;
+
+    lbl_midi_.setBounds(pad_x, y, lbl_w, row_h);
+    cb_midi_.setBounds(ctrl_x, y, ctrl_w, row_h);
   }
 
 private:
@@ -748,6 +776,31 @@ private:
       buf_stepper_.set_items({}, {}, -1);
     }
 
+    // 4. MIDI Input dropdown (None / All MIDI Inputs / individual devices)
+    cb_midi_.clear(juce::dontSendNotification);
+    cb_midi_.addItem("None", 1);
+    cb_midi_.addItem("All MIDI Inputs", 2);
+    const auto midi_devs = juce::MidiInput::getAvailableDevices();
+    int enabled_count = 0;
+    int last_enabled_idx = -1;
+    for (int i = 0; i < midi_devs.size(); ++i)
+    {
+      cb_midi_.addItem(midi_devs[i].name, i + 3);
+      if (dm_.isMidiInputDeviceEnabled(midi_devs[i].identifier))
+      {
+        ++enabled_count;
+        last_enabled_idx = i;
+      }
+    }
+    if (enabled_count == 0)
+      cb_midi_.setSelectedId(1, juce::dontSendNotification);
+    else if (enabled_count > 1 && enabled_count == midi_devs.size())
+      cb_midi_.setSelectedId(2, juce::dontSendNotification);
+    else if (last_enabled_idx >= 0)
+      cb_midi_.setSelectedId(last_enabled_idx + 3, juce::dontSendNotification);
+    else
+      cb_midi_.setSelectedId(2, juce::dontSendNotification);
+
     rebuilding_ = false;
     resized();
     repaint();
@@ -757,8 +810,8 @@ private:
   DarkSettingsLookAndFeel& lnf_;
   bool rebuilding_ = false;
 
-  juce::Label lbl_driver_, lbl_out_, lbl_in_, lbl_sr_, lbl_buf_, lbl_outch_, lbl_inch_;
-  juce::ComboBox cb_driver_, cb_out_, cb_in_, cb_sr_;
+  juce::Label lbl_driver_, lbl_out_, lbl_in_, lbl_sr_, lbl_buf_, lbl_outch_, lbl_inch_, lbl_midi_;
+  juce::ComboBox cb_driver_, cb_out_, cb_in_, cb_sr_, cb_midi_;
   juce::TextButton btn_test_, btn_asio_cp_;
   DragStepperControl buf_stepper_;
   std::vector<double> avail_rates_;
@@ -799,6 +852,14 @@ public:
 
     player_.setProcessor(processor_.get());
     device_manager_.addAudioCallback(&player_);
+    device_manager_.addMidiInputDeviceCallback({}, &player_);
+
+    // Enable available MIDI inputs by default on first launch (if no saved setup existed).
+    if (!saved_audio)
+    {
+      for (const auto& d : juce::MidiInput::getAvailableDevices())
+        device_manager_.setMidiInputDeviceEnabled(d.identifier, true);
+    }
 
     if (auto* raw_ed = processor_->createEditorAndMakeActive())
     {
@@ -843,6 +904,7 @@ public:
       }
     }
 
+    device_manager_.removeMidiInputDeviceCallback({}, &player_);
     device_manager_.removeAudioCallback(&player_);
     player_.setProcessor(nullptr);
     clearContentComponent();

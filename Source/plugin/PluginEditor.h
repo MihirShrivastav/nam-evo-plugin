@@ -72,7 +72,10 @@ private:
   void load_t3k_model(const T3kModelItem& model);
   void handle_pill_click(const juce::String& id);
   void open_slot_context_menu(int row, int col, float px, float py);
+  void open_knob_context_menu(const ui::KnobView& knob, float px, float py);
   void handle_context_menu_action(const juce::String& id);
+  void start_midi_learn(const MidiLearnRequest& req);
+  [[nodiscard]] juce::String block_label_for(int row, int col) const;
   void begin_knob_edit(const ui::KnobView& knob);
   void commit_knob_edit();
   void cancel_knob_edit();
@@ -103,6 +106,7 @@ private:
   bool editing_knob_select_all_ = false;
   bool editing_knob_is_pct_ = false;
   bool editing_knob_is_pan_ = false;
+  ui::KnobView ctx_knob_target_{};
 
   // Active template index for < / > stepping in top bar, and interface calibration preset index.
   int template_idx_ = 0;

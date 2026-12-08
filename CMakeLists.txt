@@ -189,7 +189,7 @@ if(NAMEVO_BUILD_PLUGIN)
     LV2URI "https://github.com/MihirShrivastav/nam-evo-plugin"
     NEEDS_CURL TRUE
     IS_SYNTH FALSE
-    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
@@ -211,6 +211,8 @@ if(NAMEVO_BUILD_PLUGIN)
     Source/plugin/T3kClient.cpp
     Source/plugin/PresetManager.h
     Source/plugin/PresetManager.cpp
+    Source/plugin/MidiMapper.h
+    Source/plugin/MidiMapper.cpp
     Source/plugin/WorkerThread.h
     Source/plugin/WorkerThread.cpp
     Source/plugin/PluginProcessor.h

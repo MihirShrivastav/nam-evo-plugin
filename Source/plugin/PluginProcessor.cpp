@@ -54,9 +54,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout NamEvoAudioProcessor::create
     params.push_back(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{id, 1}, name, choices, def));
   };
 
-  // Global input/output mute, calibration, normalization, and safety limiter.
-  add_bool("input_mute", "Input Mute", false);
-  add_bool("output_mute", "Output Mute", false);
+  // Global input/output active (1 = On/Unmuted, 0 = Off/Muted), calibration, normalization, and safety limiter.
+  add_bool("input_mute", "Input On", true);
+  add_bool("output_mute", "Output On", true);
   add_bool("input_calib_on", "Input Calibration", true);
   add_float("interface_dbu", "Interface Input dBu", 6.0f, 24.0f, 12.5f);
   add_bool("output_norm_on", "Output Normalization", true);
@@ -139,7 +139,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout NamEvoAudioProcessor::create
       add_bool(slot_param_id(p, s, "en"), pfx + "Enabled", def_enabled);
       add_choice(slot_param_id(p, s, "kind"), pfx + "Type", {"NAM", "IR", "Gate"}, def_kind);
 
-      add_bool(slot_param_id(p, s, "nam_byp"), pfx + "NAM Bypass", false);
+      add_bool(slot_param_id(p, s, "nam_byp"), pfx + "NAM Power", true);
       add_float(slot_param_id(p, s, "nam_gain"), pfx + "NAM Gain", -24.0f, 24.0f, 0.0f);
       add_bool(slot_param_id(p, s, "nam_tight_on"), pfx + "NAM Tight", false);
       add_float(slot_param_id(p, s, "nam_tight_hz"), pfx + "NAM Tight Hz", 20.0f, 200.0f, 80.0f, 0.5f);
@@ -148,20 +148,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout NamEvoAudioProcessor::create
       add_float(slot_param_id(p, s, "nam_mid"), pfx + "NAM Mid", -12.0f, 12.0f, 0.0f);
       add_float(slot_param_id(p, s, "nam_treble"), pfx + "NAM Treble", -12.0f, 12.0f, 0.0f);
       add_float(slot_param_id(p, s, "nam_lvl"), pfx + "NAM Level", -24.0f, 24.0f, 0.0f);
-      add_bool(slot_param_id(p, s, "nam_mute"), pfx + "NAM Mute", false);
+      add_bool(slot_param_id(p, s, "nam_mute"), pfx + "NAM Output", true);
       add_choice(slot_param_id(p, s, "nam_os"), pfx + "NAM Oversampling", {"1x", "2x", "4x"}, 0);
       add_choice(slot_param_id(p, s, "nam_qual"), pfx + "NAM Quality", {"Full", "Lite", "Auto"}, 0);
 
-      add_bool(slot_param_id(p, s, "ir_byp"), pfx + "IR Bypass", false);
+      add_bool(slot_param_id(p, s, "ir_byp"), pfx + "IR Power", true);
       add_float(slot_param_id(p, s, "ir_hpf"), pfx + "IR Low Cut", 20.0f, 500.0f, 20.0f, 0.4f);
       add_float(slot_param_id(p, s, "ir_lpf"), pfx + "IR High Cut", 2000.0f, 20000.0f, 20000.0f, 0.4f);
       add_float(slot_param_id(p, s, "ir_lvl"), pfx + "IR Level", -24.0f, 24.0f, 0.0f);
-      add_bool(slot_param_id(p, s, "ir_mute"), pfx + "IR Mute", false);
+      add_bool(slot_param_id(p, s, "ir_mute"), pfx + "IR Output", true);
       add_bool(slot_param_id(p, s, "ir_pol"), pfx + "IR Phase Invert", false);
       add_float(slot_param_id(p, s, "ir_del"), pfx + "IR Delay", 0.0f, 5.0f, 0.0f);
       add_float(slot_param_id(p, s, "ir_mix"), pfx + "IR Mix", 0.0f, 1.0f, 1.0f);
 
-      add_bool(slot_param_id(p, s, "gate_byp"), pfx + "Gate Bypass", false);
+      add_bool(slot_param_id(p, s, "gate_byp"), pfx + "Gate Power", true);
       add_bool(slot_param_id(p, s, "gate_mb"), pfx + "Gate Multiband", false);
       add_choice(slot_param_id(p, s, "gate_preset"), pfx + "Gate Preset", {"Tight", "Natural", "Custom"}, 0);
       add_bool(slot_param_id(p, s, "gate_raw_key"), pfx + "Gate Raw DI Key", true);
@@ -197,7 +197,7 @@ NamEvoAudioProcessor::NamEvoAudioProcessor()
     t3k_.load_persisted_state();
     PresetManager::ensure_default_folders();
   });
-  startTimerHz(30);
+  startTimerHz(60);
 }
 
 NamEvoAudioProcessor::~NamEvoAudioProcessor()
@@ -451,7 +451,7 @@ void NamEvoAudioProcessor::sync_params_to_engine() noexcept
                                   : ((kind_idx == 2) ? core::BlockKind::Gate : core::BlockKind::Nam);
 
       core::NamParams np{};
-      np.bypass = ptrs.nam_bypass->load(std::memory_order_relaxed) > 0.5f;
+      np.bypass = ptrs.nam_bypass->load(std::memory_order_relaxed) < 0.5f;
       np.input_gain_db = ptrs.nam_gain->load(std::memory_order_relaxed);
       np.tight_hpf_enabled = ptrs.nam_tight_on->load(std::memory_order_relaxed) > 0.5f;
       np.tight_hpf_hz = ptrs.nam_tight_hz->load(std::memory_order_relaxed);
@@ -462,24 +462,24 @@ void NamEvoAudioProcessor::sync_params_to_engine() noexcept
       np.mid_db = ptrs.nam_mid->load(std::memory_order_relaxed);
       np.treble_db = ptrs.nam_treble->load(std::memory_order_relaxed);
       np.output_level_db = ptrs.nam_level->load(std::memory_order_relaxed);
-      np.mute = ptrs.nam_mute->load(std::memory_order_relaxed) > 0.5f;
+      np.mute = ptrs.nam_mute->load(std::memory_order_relaxed) < 0.5f;
       np.oversampling = index_to_os(static_cast<int>(std::lround(ptrs.nam_os->load(std::memory_order_relaxed))));
       np.quality = static_cast<core::QualityMode>(static_cast<int>(std::lround(ptrs.nam_qual->load(std::memory_order_relaxed))));
       slot.nam.set_params(np);
 
       core::IrParams ip{};
-      ip.bypass = ptrs.ir_bypass->load(std::memory_order_relaxed) > 0.5f;
+      ip.bypass = ptrs.ir_bypass->load(std::memory_order_relaxed) < 0.5f;
       ip.hpf_hz = ptrs.ir_hpf->load(std::memory_order_relaxed);
       ip.lpf_hz = ptrs.ir_lpf->load(std::memory_order_relaxed);
       ip.level_db = ptrs.ir_level->load(std::memory_order_relaxed);
-      ip.mute = ptrs.ir_mute->load(std::memory_order_relaxed) > 0.5f;
+      ip.mute = ptrs.ir_mute->load(std::memory_order_relaxed) < 0.5f;
       ip.polarity_invert = ptrs.ir_pol->load(std::memory_order_relaxed) > 0.5f;
       ip.delay_ms = ptrs.ir_delay->load(std::memory_order_relaxed);
       ip.mix = ptrs.ir_mix->load(std::memory_order_relaxed);
       slot.ir.set_params(ip);
 
       core::NoiseGateParams sgp{};
-      sgp.enabled = !(ptrs.gate_bypass->load(std::memory_order_relaxed) > 0.5f);
+      sgp.enabled = ptrs.gate_bypass->load(std::memory_order_relaxed) > 0.5f;
       sgp.advanced_multiband = ptrs.gate_mb->load(std::memory_order_relaxed) > 0.5f;
       sgp.preset = static_cast<core::GatePreset>(static_cast<int>(std::lround(ptrs.gate_preset->load(std::memory_order_relaxed))));
       sgp.threshold_db = ptrs.gate_thresh->load(std::memory_order_relaxed);
@@ -505,17 +505,19 @@ void NamEvoAudioProcessor::drain_pending_swaps() noexcept
   }
 }
 
-void NamEvoAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void NamEvoAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
   juce::ScopedNoDenormals noDenormals;
+
+  midi_mapper_.process_midi_audio_thread(midiMessages);
 
   const int numSamples = buffer.getNumSamples();
   const int numChannels = buffer.getNumChannels();
   if (numSamples <= 0 || numChannels <= 0)
     return;
 
-  // Guarantee exact +0.0f digital silence on unconnected channels or when Input Mute is active.
-  const bool muted = p_in_mute_->load(std::memory_order_relaxed) > 0.5f;
+  // Guarantee exact +0.0f digital silence on unconnected channels or when Input is OFF (muted).
+  const bool muted = p_in_mute_->load(std::memory_order_relaxed) < 0.5f;
   const int numInputChannels = muted ? 0 : getTotalNumInputChannels();
   for (int ch = numInputChannels; ch < numChannels; ++ch)
     buffer.clear(ch, 0, numSamples);
@@ -527,7 +529,7 @@ void NamEvoAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   float* ch1 = numChannels > 1 ? buffer.getWritePointer(1) : nullptr;
   engine_.process(ch0, ch1, ch0, ch1, numSamples);
 
-  if (p_out_mute_->load(std::memory_order_relaxed) > 0.5f)
+  if (p_out_mute_->load(std::memory_order_relaxed) < 0.5f)
   {
     for (int ch = 0; ch < numChannels; ++ch)
       buffer.clear(ch, 0, numSamples);
@@ -842,6 +844,78 @@ void NamEvoAudioProcessor::apply_alignment_to_apvts(const core::AlignmentResult&
 
 void NamEvoAudioProcessor::timerCallback()
 {
+  // Dispatch lock-free MIDI events from audio thread (works even when plugin UI window is closed).
+  MidiEventOut mev{};
+  bool drained_any = false;
+  std::vector<MidiBinding> cached_bindings;
+  while (midi_mapper_.pop_event(mev))
+  {
+    if (mev.is_pc_preset)
+    {
+      load_preset_by_index(mev.pc_number);
+      continue;
+    }
+    if (!drained_any)
+    {
+      cached_bindings = midi_mapper_.bindings();
+      drained_any = true;
+    }
+    if (mev.binding_index < 0 || mev.binding_index >= static_cast<int>(cached_bindings.size()))
+      continue;
+    const auto& b = cached_bindings[static_cast<std::size_t>(mev.binding_index)];
+    switch (b.target_kind)
+    {
+      case MidiTargetKind::Param:
+      {
+        if (auto* param = apvts_.getParameter(b.target_id))
+        {
+          if (b.mode == MidiMode::Continuous)
+          {
+            param->setValueNotifyingHost(std::clamp(mev.norm_value, 0.0f, 1.0f));
+          }
+          else if (b.mode == MidiMode::Toggle)
+          {
+            if (mev.is_rising_edge)
+              param->setValueNotifyingHost(param->getValue() > 0.5f ? 0.0f : 1.0f);
+          }
+          else if (b.mode == MidiMode::Momentary)
+          {
+            param->setValueNotifyingHost(mev.is_high ? 1.0f : 0.0f);
+          }
+          mark_preset_dirty();
+        }
+        break;
+      }
+      case MidiTargetKind::MasterMute:
+      {
+        if (auto* param = apvts_.getParameter("output_mute"))
+        {
+          if (b.mode == MidiMode::Momentary)
+            param->setValueNotifyingHost(mev.is_high ? 1.0f : 0.0f);
+          else if (mev.is_rising_edge)
+            param->setValueNotifyingHost(param->getValue() > 0.5f ? 0.0f : 1.0f);
+        }
+        break;
+      }
+      case MidiTargetKind::AbToggle:
+        if (mev.is_rising_edge)
+          toggle_ab();
+        break;
+      case MidiTargetKind::PresetNext:
+        if (mev.is_rising_edge)
+          step_preset(1);
+        break;
+      case MidiTargetKind::PresetPrev:
+        if (mev.is_rising_edge)
+          step_preset(-1);
+        break;
+      case MidiTargetKind::TunerToggle:
+        if (mev.is_rising_edge)
+          midi_tuner_toggle_pending_.store(true, std::memory_order_release);
+        break;
+    }
+  }
+
   // Apply any live oversampling or quality mode changes safely off the audio thread.
   for (int p = 0; p < core::SignalGraph::kMaxRows; ++p)
   {
@@ -905,8 +979,8 @@ RigPreset NamEvoAudioProcessor::capture_preset(const juce::String& name) const
   p.name = name;
   p.calibration = engine_.calibration_params();
   p.gate = engine_.noise_gate().params();
-  p.input_mute = p_in_mute_->load(std::memory_order_relaxed) > 0.5f;
-  p.output_mute = p_out_mute_->load(std::memory_order_relaxed) > 0.5f;
+  p.input_mute = p_in_mute_->load(std::memory_order_relaxed) < 0.5f;
+  p.output_mute = p_out_mute_->load(std::memory_order_relaxed) < 0.5f;
   p.safety_limiter_enabled = engine_.safety_limiter().enabled();
   p.limiter_ceiling_db = p_limiter_ceil_->load(std::memory_order_relaxed);
   p.stereo_input = engine_.graph().stereo_input();
@@ -937,8 +1011,8 @@ RigPreset NamEvoAudioProcessor::capture_preset(const juce::String& name) const
 
 void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
 {
-  set_param_value(apvts_, "input_mute", preset.input_mute ? 1.0f : 0.0f);
-  set_param_value(apvts_, "output_mute", preset.output_mute ? 1.0f : 0.0f);
+  set_param_value(apvts_, "input_mute", preset.input_mute ? 0.0f : 1.0f);
+  set_param_value(apvts_, "output_mute", preset.output_mute ? 0.0f : 1.0f);
   set_param_value(apvts_, "input_calib_on", preset.calibration.input_calib_enabled ? 1.0f : 0.0f);
   set_param_value(apvts_, "interface_dbu", static_cast<float>(preset.calibration.interface_input_dbu));
   set_param_value(apvts_, "output_norm_on", preset.calibration.output_norm_enabled ? 1.0f : 0.0f);
@@ -1009,7 +1083,7 @@ void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
       set_param_value(apvts_, slot_param_id(path, s, "en"), st.enabled ? 1.0f : 0.0f);
       set_param_value(apvts_, slot_param_id(path, s, "kind"), static_cast<float>(static_cast<int>(st.kind)));
 
-      set_param_value(apvts_, slot_param_id(path, s, "nam_byp"), st.nam.bypass ? 1.0f : 0.0f);
+      set_param_value(apvts_, slot_param_id(path, s, "nam_byp"), st.nam.bypass ? 0.0f : 1.0f);
       set_param_value(apvts_, slot_param_id(path, s, "nam_gain"), st.nam.input_gain_db);
       set_param_value(apvts_, slot_param_id(path, s, "nam_tight_on"), st.nam.tight_hpf_enabled ? 1.0f : 0.0f);
       set_param_value(apvts_, slot_param_id(path, s, "nam_tight_hz"), st.nam.tight_hpf_hz);
@@ -1018,20 +1092,20 @@ void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
       set_param_value(apvts_, slot_param_id(path, s, "nam_mid"), st.nam.mid_db);
       set_param_value(apvts_, slot_param_id(path, s, "nam_treble"), st.nam.treble_db);
       set_param_value(apvts_, slot_param_id(path, s, "nam_lvl"), st.nam.output_level_db);
-      set_param_value(apvts_, slot_param_id(path, s, "nam_mute"), st.nam.mute ? 1.0f : 0.0f);
+      set_param_value(apvts_, slot_param_id(path, s, "nam_mute"), st.nam.mute ? 0.0f : 1.0f);
       set_param_value(apvts_, slot_param_id(path, s, "nam_os"), static_cast<float>(os_to_index(st.nam.oversampling)));
       set_param_value(apvts_, slot_param_id(path, s, "nam_qual"), static_cast<float>(static_cast<int>(st.nam.quality)));
 
-      set_param_value(apvts_, slot_param_id(path, s, "ir_byp"), st.ir.bypass ? 1.0f : 0.0f);
+      set_param_value(apvts_, slot_param_id(path, s, "ir_byp"), st.ir.bypass ? 0.0f : 1.0f);
       set_param_value(apvts_, slot_param_id(path, s, "ir_hpf"), st.ir.hpf_hz);
       set_param_value(apvts_, slot_param_id(path, s, "ir_lpf"), st.ir.lpf_hz);
       set_param_value(apvts_, slot_param_id(path, s, "ir_lvl"), st.ir.level_db);
-      set_param_value(apvts_, slot_param_id(path, s, "ir_mute"), st.ir.mute ? 1.0f : 0.0f);
+      set_param_value(apvts_, slot_param_id(path, s, "ir_mute"), st.ir.mute ? 0.0f : 1.0f);
       set_param_value(apvts_, slot_param_id(path, s, "ir_pol"), st.ir.polarity_invert ? 1.0f : 0.0f);
       set_param_value(apvts_, slot_param_id(path, s, "ir_del"), st.ir.delay_ms);
       set_param_value(apvts_, slot_param_id(path, s, "ir_mix"), st.ir.mix);
 
-      set_param_value(apvts_, slot_param_id(path, s, "gate_byp"), st.gate.enabled ? 0.0f : 1.0f);
+      set_param_value(apvts_, slot_param_id(path, s, "gate_byp"), st.gate.enabled ? 1.0f : 0.0f);
       set_param_value(apvts_, slot_param_id(path, s, "gate_mb"), st.gate.advanced_multiband ? 1.0f : 0.0f);
       set_param_value(apvts_, slot_param_id(path, s, "gate_preset"), static_cast<float>(static_cast<int>(st.gate.preset)));
       set_param_value(apvts_, slot_param_id(path, s, "gate_thresh"), st.gate.threshold_db);
@@ -1083,6 +1157,59 @@ bool NamEvoAudioProcessor::load_user_preset(const juce::File& file)
   active_preset_is_user_ = true;
   preset_dirty_ = false;
   return true;
+}
+
+void NamEvoAudioProcessor::step_preset(int delta)
+{
+  const auto files = PresetManager::list_all_presets();
+  if (!files.isEmpty())
+  {
+    int cur = -1;
+    if (active_preset_is_user_)
+    {
+      for (int i = 0; i < files.size(); ++i)
+      {
+        if (files[i] == active_preset_file_)
+        {
+          cur = i;
+          break;
+        }
+      }
+    }
+    const int n = files.size();
+    const int next = (cur < 0) ? (delta >= 0 ? 0 : n - 1) : ((cur + delta) % n + n) % n;
+    load_user_preset(files[next]);
+    return;
+  }
+
+  constexpr int kNumTemplates = 4;
+  int cur = 0;
+  for (int i = 0; i < kNumTemplates; ++i)
+  {
+    if (active_preset_name_ == PresetManager::make_template(static_cast<RigTemplate>(i)).name)
+    {
+      cur = i;
+      break;
+    }
+  }
+  const int next = ((cur + delta) % kNumTemplates + kNumTemplates) % kNumTemplates;
+  apply_template(static_cast<RigTemplate>(next));
+}
+
+void NamEvoAudioProcessor::load_preset_by_index(int index)
+{
+  if (index < 0)
+    return;
+  const auto files = PresetManager::list_all_presets();
+  if (!files.isEmpty())
+  {
+    if (index < files.size())
+      load_user_preset(files[index]);
+    return;
+  }
+  constexpr int kNumTemplates = 4;
+  if (index < kNumTemplates)
+    apply_template(static_cast<RigTemplate>(index));
 }
 
 bool NamEvoAudioProcessor::save_user_preset(const juce::File& file, const juce::String& name)
