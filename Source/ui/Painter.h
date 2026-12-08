@@ -15,6 +15,7 @@
 #include "core/Tuner.h"
 #include "core/Types.h"
 #include "plugin/AssetLibrary.h"
+#include "plugin/MidiMapper.h"
 #include "plugin/T3kClient.h"
 #include "ui/Layout.h"
 #include "ui/Palette.h"
@@ -68,7 +69,8 @@ enum class PillIcon
   Save,
   Monitor,
   T3kLogo,
-  Settings
+  Settings,
+  Midi
 };
 
 enum class PillStyle
@@ -304,10 +306,17 @@ struct EditorViewState
   int ctx_menu_scroll = 0;
   int ctx_menu_max_visible = 10;
 
-  // Global floating toast notification (e.g., unsupported A1 NAM model warning).
+  // Global floating toast notification (e.g., unsupported A1 NAM model warning, MIDI mapped).
   juce::String global_toast{};
   int global_toast_ticks = 0;
   bool global_toast_warning = false;
+
+  // MIDI Learn & Mappings overlay state.
+  bool midi_learning = false;
+  juce::String midi_learn_target_label{};
+  bool midi_pc_switches_presets = true;
+  std::vector<plugin::MidiBinding> midi_bindings;
+  int midi_scroll = 0;
 };
 
 class Painter

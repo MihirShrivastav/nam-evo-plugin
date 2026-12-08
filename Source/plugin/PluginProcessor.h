@@ -10,6 +10,7 @@
 #include "core/RigEngine.h"
 #include "core/SpscQueue.h"
 #include "plugin/AssetLibrary.h"
+#include "plugin/MidiMapper.h"
 #include "plugin/PresetManager.h"
 #include "plugin/T3kClient.h"
 #include "plugin/WorkerThread.h"
@@ -32,7 +33,7 @@ public:
   bool hasEditor() const override { return true; }
 
   const juce::String getName() const override { return "NAM Evo"; }
-  bool acceptsMidi() const override { return false; }
+  bool acceptsMidi() const override { return true; }
   bool producesMidi() const override { return false; }
   bool isMidiEffect() const override { return false; }
   double getTailLengthSeconds() const override { return 0.2; }
@@ -55,6 +56,15 @@ public:
 
   T3kClient& t3k() noexcept { return t3k_; }
   const T3kClient& t3k() const noexcept { return t3k_; }
+
+  MidiMapper& midi_mapper() noexcept { return midi_mapper_; }
+  const MidiMapper& midi_mapper() const noexcept { return midi_mapper_; }
+  void step_preset(int delta);
+  void load_preset_by_index(int index);
+  [[nodiscard]] bool consume_midi_tuner_toggle() noexcept
+  {
+    return midi_tuner_toggle_pending_.exchange(false, std::memory_order_acq_rel);
+  }
 
   void load_nam_async(int path, int slot, const juce::String& file_path);
   void load_ir_async(int path, int slot, const juce::String& file_path);
@@ -155,7 +165,9 @@ private:
   juce::AudioProcessorValueTreeState apvts_;
   AssetLibrary library_;
   T3kClient t3k_;
+  MidiMapper midi_mapper_;
   WorkerThread worker_;
+  std::atomic<bool> midi_tuner_toggle_pending_{false};
 
   // Cached raw atomic parameter pointers (zero lookup overhead on audio thread).
   std::atomic<float>* p_in_mute_ = nullptr;

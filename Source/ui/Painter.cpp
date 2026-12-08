@@ -275,6 +275,18 @@ void Painter::draw_glyph(juce::Graphics& g, PillIcon icon, float cx, float cy, u
       g.drawLine(cx + ca * 5.1f, cy + sa * 5.1f, cx + ca * 7.2f, cy + sa * 7.2f, 1.7f);
     }
   }
+  else if (icon == PillIcon::Midi)
+  {
+    // Crisp 5-pin DIN MIDI connector icon.
+    g.drawEllipse(cx - 6.8f, cy - 6.8f, 13.6f, 13.6f, 1.35f);
+    constexpr float kAngles[5] = { 3.14159f, 2.35619f, 1.57080f, 0.78540f, 0.0f };
+    for (float a : kAngles)
+    {
+      const float px = cx + std::cos(a) * 3.8f;
+      const float py = cy - std::sin(a) * 3.8f + 0.8f;
+      g.fillEllipse(px - 1.05f, py - 1.05f, 2.1f, 2.1f);
+    }
+  }
 }
 
 void Painter::paint_all(juce::Graphics& g, const Fonts& fonts, const EditorViewState& st)
@@ -290,8 +302,35 @@ void Painter::paint_all(juce::Graphics& g, const Fonts& fonts, const EditorViewS
   if (st.open_overlay != OverlayKind::None)
     paint_overlay(g, fonts, st);
 
+  // MIDI Learn armed banner (top-center, always on top so user sees what's listening).
+  if (st.midi_learning)
+  {
+    const juce::String msg = "MIDI Learn: Press a footswitch or move a CC pedal for [" +
+                             st.midi_learn_target_label + "]   (Esc to cancel)";
+    const auto f = fonts.sans(13.0f, 600);
+    const float tw = std::ceil(juce::GlyphArrangement::getStringWidth(f, msg));
+    const float pw = std::clamp(tw + 110.0f, 340.0f, Layout::kWidth - 64.0f);
+    const RectF br{(Layout::kWidth - pw) * 0.5f, 84.0f, pw, 36.0f};
+
+    g.setColour(juce::Colours::black.withAlpha(0.6f));
+    g.fillRoundedRectangle(br.x + 2.0f, br.y + 4.0f, br.w, br.h, 10.0f);
+    g.setColour(col(0xFF141B24));
+    g.fillRoundedRectangle(to_juce(br), 10.0f);
+    g.setColour(col(palette::irBlue));
+    g.drawRoundedRectangle(to_juce(br), 10.0f, 1.4f);
+
+    g.setColour(col(palette::irBlue));
+    g.fillEllipse(br.x + 14.0f, br.cy() - 4.0f, 8.0f, 8.0f);
+
+    g.setColour(col(palette::text));
+    g.setFont(f);
+    draw_crisp_text(g, msg, {br.x + 28.0f, br.y, br.w - 96.0f, br.h}, juce::Justification::centredLeft);
+
+    draw_pill(g, fonts, {{br.right() - 64.0f, br.y + 5.0f, 56.0f, 26.0f}, "midi_learn_cancel", "Cancel",
+                         false, palette::white, st.hovered_id == "midi_learn_cancel"});
+  }
   // Global floating toast pill (visible over both main canvas and browser overlays).
-  if (st.global_toast_ticks > 0 && st.global_toast.isNotEmpty())
+  else if (st.global_toast_ticks > 0 && st.global_toast.isNotEmpty())
   {
     const float alpha = std::clamp(static_cast<float>(st.global_toast_ticks) / 35.0f, 0.0f, 1.0f);
     const auto f = fonts.sans(13.0f, 600);
@@ -693,6 +732,10 @@ void Painter::paint_top_bar(juce::Graphics& g, const Fonts& fonts, const EditorV
   // Right Tuner button + compact LUFS/dB & CPU pills (+ Standalone Audio Settings gear).
   draw_pill(g, fonts, {Layout::tunerPillRect(sa), "top_tuner", "",
                        st.open_overlay == OverlayKind::Tuner, palette::white, st.hovered_id == "top_tuner", PillIcon::Tuner});
+  draw_pill(g, fonts, {Layout::midiPillRect(sa), "top_midi", "",
+                       st.open_overlay == OverlayKind::Midi || st.midi_learning,
+                       st.midi_learning ? palette::irBlue : palette::white,
+                       st.hovered_id == "top_midi", PillIcon::Midi});
 
   char lufs_buf[32];
   if (st.meter_mode_db)
@@ -2425,6 +2468,118 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
       draw_pill(g, fonts, {{r.right() - 44.0f, footer_y, 28.0f, 26.0f}, "t3k_page_next", "",
                            false, palette::white, st.hovered_id == "t3k_page_next", PillIcon::Next});
     }
+  }
+  else if (st.open_overlay == OverlayKind::Midi)
+  {
+    const auto r = Layout::midiSheetRect();
+    g.setColour(col(palette::overlayBg));
+    g.fillRoundedRectangle(to_juce(r), 14.0f);
+    g.setColour(col(0xFF262626));
+    g.drawRoundedRectangle(to_juce(r), 14.0f, 1.0f);
+    g.setColour(col(palette::text));
+    g.setFont(fonts.sans(palette::type::title, 600));
+    g.drawText("MIDI Mappings", juce::Rectangle<float>(r.x + 18.0f, r.y + 14.0f, 200.0f, 28.0f).toNearestInt(),
+               juce::Justification::centredLeft);
+    draw_pill(g, fonts, {{r.right() - 36.0f, r.y + 14.0f, 22.0f, 28.0f}, "overlay_close", "x",
+                         false, palette::white, st.hovered_id == "overlay_close"});
+
+    // Top-right header controls: [PC -> Presets: ON/OFF] + [Clear All]
+    draw_pill(g, fonts, {{r.right() - 294.0f, r.y + 14.0f, 168.0f, 28.0f}, "midi_pc_toggle",
+                         st.midi_pc_switches_presets ? "PC -> Presets: ON" : "PC -> Presets: OFF",
+                         st.midi_pc_switches_presets, palette::white, st.hovered_id == "midi_pc_toggle"});
+    draw_pill(g, fonts, {{r.right() - 118.0f, r.y + 14.0f, 76.0f, 28.0f}, "midi_clear_all", "Clear All",
+                         false, palette::namRed, st.hovered_id == "midi_clear_all"});
+
+    // Quick-Learn Footswitch Actions bar
+    const float qy = r.y + 52.0f;
+    g.setColour(col(palette::textDim));
+    g.setFont(fonts.sans(palette::type::caption, 600));
+    draw_crisp_text(g, "QUICK LEARN:", {r.x + 16.0f, qy, 88.0f, 28.0f}, juce::Justification::centredLeft);
+
+    const std::array<std::pair<const char*, const char*>, 5> quick_actions = {{
+        {"midi_ql_prev",  "Preset Prev"},
+        {"midi_ql_next",  "Preset Next"},
+        {"midi_ql_ab",    "A / B"},
+        {"midi_ql_tuner", "Tuner"},
+        {"midi_ql_mute",  "Master Mute"}
+    }};
+    float qx = r.x + 106.0f;
+    const float qw = (r.right() - 16.0f - qx - 24.0f) / 5.0f;
+    for (const auto& qa : quick_actions)
+    {
+      draw_pill(g, fonts, {{qx, qy, qw, 28.0f}, qa.first, qa.second,
+                           false, palette::white, st.hovered_id == qa.first});
+      qx += qw + 6.0f;
+    }
+
+    // Table header
+    const float th_y = r.y + 92.0f;
+    g.setColour(col(palette::textDim));
+    g.setFont(fonts.sans(11.0f, 600));
+    draw_crisp_text(g, "TARGET",  {r.x + 24.0f, th_y, 220.0f, 18.0f}, juce::Justification::centredLeft);
+    draw_crisp_text(g, "MESSAGE", {r.x + 250.0f, th_y, 140.0f, 18.0f}, juce::Justification::centredLeft);
+    draw_crisp_text(g, "MODE",    {r.x + 402.0f, th_y, 92.0f, 18.0f}, juce::Justification::centred);
+    draw_crisp_text(g, "ACTIONS", {r.right() - 134.0f, th_y, 110.0f, 18.0f}, juce::Justification::centredRight);
+
+    const float list_y = th_y + 22.0f;
+    const float list_h = r.bottom() - list_y - 38.0f;
+    const RectF list_box{r.x + 16.0f, list_y, r.w - 32.0f, list_h};
+    g.setColour(col(palette::well));
+    g.fillRoundedRectangle(to_juce(list_box), 10.0f);
+    g.setColour(col(0xFF222222));
+    g.drawRoundedRectangle(to_juce(list_box), 10.0f, 1.0f);
+
+    if (st.midi_bindings.empty())
+    {
+      g.setColour(col(palette::textDim));
+      g.setFont(fonts.sans(palette::type::control, 500));
+      draw_crisp_text(g, "No MIDI mappings yet. Click a Quick Learn button above or right-click any block/knob.",
+                      to_juce(list_box), juce::Justification::centred);
+    }
+    else
+    {
+      constexpr float kRowH = 38.0f;
+      const int max_rows = std::max(1, static_cast<int>((list_box.h - 10.0f) / kRowH));
+      for (int i = 0; i < max_rows; ++i)
+      {
+        const int idx = st.midi_scroll + i;
+        if (idx >= static_cast<int>(st.midi_bindings.size()))
+          break;
+        const auto& b = st.midi_bindings[static_cast<std::size_t>(idx)];
+        const RectF row{list_box.x + 6.0f, list_box.y + 6.0f + static_cast<float>(i) * kRowH, list_box.w - 12.0f, kRowH - 4.0f};
+        g.setColour(col(palette::card));
+        g.fillRoundedRectangle(to_juce(row), 8.0f);
+        g.setColour(col(0xFF242424));
+        g.drawRoundedRectangle(to_juce(row), 8.0f, 1.0f);
+
+        g.setColour(col(palette::text));
+        g.setFont(fonts.sans(palette::type::control, 600));
+        draw_crisp_text(g, b.display_name, {row.x + 10.0f, row.y, 224.0f, row.h}, juce::Justification::centredLeft);
+
+        g.setColour(col(palette::textSub));
+        g.setFont(fonts.mono(12.0f, true));
+        draw_crisp_text(g, plugin::MidiMapper::format_message(b.msg_type, b.channel, b.number),
+                        {row.x + 236.0f, row.y, 142.0f, row.h}, juce::Justification::centredLeft);
+
+        const juce::String mode_id = "midi_mode_" + juce::String(idx);
+        draw_pill(g, fonts, {{row.x + 382.0f, row.y + 4.0f, 88.0f, row.h - 8.0f}, mode_id,
+                             plugin::MidiMapper::mode_label(b.mode), false, palette::white, st.hovered_id == mode_id});
+
+        const juce::String learn_id = "midi_relearn_" + juce::String(idx);
+        draw_pill(g, fonts, {{row.right() - 104.0f, row.y + 4.0f, 64.0f, row.h - 8.0f}, learn_id,
+                             "Learn", false, palette::irBlue, st.hovered_id == learn_id});
+
+        const juce::String del_id = "midi_del_" + juce::String(idx);
+        draw_pill(g, fonts, {{row.right() - 34.0f, row.y + 4.0f, 28.0f, row.h - 8.0f}, del_id,
+                             "", false, palette::namRed, st.hovered_id == del_id, PillIcon::Trash});
+      }
+    }
+
+    // Footer tip
+    g.setColour(col(palette::textDim));
+    g.setFont(fonts.sans(11.5f, 500));
+    draw_crisp_text(g, "Tip: Right-click any block, knob, or top-bar button anywhere to MIDI Learn.",
+                    {r.x + 16.0f, r.bottom() - 30.0f, r.w - 32.0f, 22.0f}, juce::Justification::centredLeft);
   }
 }
 } // namespace namevo::ui
