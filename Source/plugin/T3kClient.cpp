@@ -163,14 +163,18 @@ T3kClient::T3kClient()
     : client_id_(kDefaultClientId)
 {
   worker_ = std::thread([this] { worker_loop(); });
+  thumb_worker_ = std::thread([this] { thumb_worker_loop(); });
 }
 
 T3kClient::~T3kClient()
 {
   stop_flag_.store(true, std::memory_order_release);
   queue_cv_.notify_all();
+  thumb_queue_cv_.notify_all();
   if (worker_.joinable())
     worker_.join();
+  if (thumb_worker_.joinable())
+    thumb_worker_.join();
   if (oauth_thread_.joinable())
     oauth_thread_.join();
 }
@@ -291,6 +295,15 @@ void T3kClient::enqueue(std::function<void()> job)
   queue_cv_.notify_one();
 }
 
+void T3kClient::enqueue_thumb(std::function<void()> job)
+{
+  {
+    std::lock_guard<std::mutex> lock(thumb_queue_mutex_);
+    thumb_queue_.push_back(std::move(job));
+  }
+  thumb_queue_cv_.notify_one();
+}
+
 void T3kClient::worker_loop()
 {
   while (!stop_flag_.load(std::memory_order_acquire))
@@ -303,6 +316,24 @@ void T3kClient::worker_loop()
         break;
       job = std::move(queue_.front());
       queue_.erase(queue_.begin());
+    }
+    if (job)
+      job();
+  }
+}
+
+void T3kClient::thumb_worker_loop()
+{
+  while (!stop_flag_.load(std::memory_order_acquire))
+  {
+    std::function<void()> job;
+    {
+      std::unique_lock<std::mutex> lock(thumb_queue_mutex_);
+      thumb_queue_cv_.wait(lock, [this] { return stop_flag_.load(std::memory_order_acquire) || !thumb_queue_.empty(); });
+      if (stop_flag_.load(std::memory_order_acquire))
+        break;
+      job = std::move(thumb_queue_.front());
+      thumb_queue_.erase(thumb_queue_.begin());
     }
     if (job)
       job();
@@ -615,11 +646,16 @@ void T3kClient::search_tones_async(const T3kQuery& query, std::function<void(T3k
         url += "&format=nam&formats=nam&architecture=2";
 
       if (has_search)
-        url += "&query=" + juce::URL::addEscapeChars(query.search.trim(), true) + "&sort=best-match";
-      else if (query.sort == T3kSort::Latest)
+        url += "&query=" + juce::URL::addEscapeChars(query.search.trim(), true);
+
+      if (query.sort == T3kSort::Latest)
         url += "&sort=newest";
       else if (query.sort == T3kSort::MostDownloaded)
-        url += "&sort=most-downloaded";
+        url += "&sort=downloads-all-time";
+      else if (has_search)
+        url += "&sort=best-match";
+      else
+        url += "&sort=trending";
     }
 
     const auto gp = gear_param_for(query.gear);
@@ -1042,7 +1078,7 @@ void T3kClient::request_thumbnail_async(int tone_id, const juce::String& url, st
     thumb_inflight_[tone_id] = true;
   }
 
-  enqueue([this, tone_id, url, cb = std::move(on_ready)]()
+  enqueue_thumb([this, tone_id, url, cb = std::move(on_ready)]()
   {
     const auto thumb_file = cache_root_dir().getChildFile("thumbs").getChildFile(juce::String(tone_id) + ".img");
     juce::Image img;

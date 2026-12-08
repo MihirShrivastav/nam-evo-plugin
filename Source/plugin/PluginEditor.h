@@ -108,6 +108,8 @@ private:
   int template_idx_ = 0;
   int iface_preset_idx_ = 0;
   juce::uint32 t3k_caret_reset_ms_ = 0;
+  uint64_t t3k_search_gen_ = 0;
+  bool t3k_last_ir_only_ = false;
 
   // Smoothed / peak-hold numeric dB meter readout state (keeps bars fast at 60 Hz, numbers readable at ~6 Hz).
   float hold_top_db_ = -120.0f;

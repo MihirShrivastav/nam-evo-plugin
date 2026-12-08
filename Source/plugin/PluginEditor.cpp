@@ -3628,7 +3628,7 @@ void NamEvoAudioProcessorEditor::open_t3k_browser()
 
   grabKeyboardFocus();
   refresh_state();
-  if (state_.t3k_tones.empty())
+  if (state_.t3k_tones.empty() || state_.t3k_ir_only != t3k_last_ir_only_)
     trigger_t3k_search(1);
   else
     repaint();
@@ -3636,8 +3636,11 @@ void NamEvoAudioProcessorEditor::open_t3k_browser()
 
 void NamEvoAudioProcessorEditor::trigger_t3k_search(int page)
 {
+  const uint64_t gen = ++t3k_search_gen_;
+  t3k_last_ir_only_ = state_.t3k_ir_only;
   state_.t3k_page = std::max(1, page);
   state_.t3k_loading = true;
+  state_.t3k_tones.clear();
   state_.t3k_status = {};
   repaint();
 
@@ -3650,12 +3653,12 @@ void NamEvoAudioProcessorEditor::trigger_t3k_search(int page)
   q.page_size = 6;
 
   juce::Component::SafePointer<NamEvoAudioProcessorEditor> safe_this(this);
-  processor_.t3k().search_tones_async(q, [safe_this](T3kSearchResult res)
+  processor_.t3k().search_tones_async(q, [safe_this, gen](T3kSearchResult res)
   {
-    juce::MessageManager::callAsync([safe_this, res = std::move(res)]() mutable
+    juce::MessageManager::callAsync([safe_this, gen, res = std::move(res)]() mutable
     {
       auto* ed = safe_this.getComponent();
-      if (!ed) return;
+      if (!ed || gen != ed->t3k_search_gen_) return;
       ed->state_.t3k_loading = false;
       if (!res.ok)
       {
