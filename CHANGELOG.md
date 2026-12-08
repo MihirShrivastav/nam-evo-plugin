@@ -2,6 +2,24 @@
 
 All notable changes to **NAM Evo** are documented in this file.
 
+## [0.2.5] - 2026-12-09
+
+### Added
+- **Global MIDI Learn & Footswitch Control (VST3, LV2 & Standalone):**
+  - Right-click any signal-chain **block** (`MIDI Learn Bypass` / `MIDI Learn Mute`), **knob** (`MIDI Learn...`), or Top Bar button (`Preset Prev`, `Preset Next`, `A / B`, `Master Mute`, `Tuner`) to bind any MIDI CC, Note, or Program Change message.
+  - New **MIDI Mappings** sheet (5-pin MIDI icon in Top Bar) with 1-click **Quick Learn** footswitch actions, clickable `Toggle / Momentary / Knob` mode pills, Re-learn/Delete controls, and a **`PC -> Presets`** toggle for direct MIDI Program Change preset switching.
+  - 100% audio-thread lock-free dispatch (double-buffered RT table + SPSC queue) that stays active even when the plugin window is closed in a DAW; mappings persist globally in `MidiMappings.json`.
+- **Standalone MIDI Input Selector:** Added a `MIDI Input` dropdown (`None` / `All MIDI Inputs` / individual devices) to the Standalone Audio Settings dialog and routed incoming MIDI directly to the plugin.
+- **Pro Knob QoL (`Shift` Fine-Drag, Hover Scroll Wheel & Inline Type-In):**
+  - Jump-free `Shift` fine-rotation (`~6.7x` slower precision) via incremental drag anchoring.
+  - Hover + mouse scroll wheel adjusts any knob (`±3%` per notch, `±0.5%` with `Shift`).
+  - Click directly on any knob's numeric readout (or right-click → `Type Value...`) to type exact values with smart unit parsing (`-6.5`, `+3 dB`, `12.5 dBu`, `80 Hz`, `2.5k`, `50%`, `L85`, `C`, `-inf`).
+- **Clear Non-A2 Model Warning Toast:** Loading an older NAM A1 or unsupported capture now displays a clear floating warning toast (`"<name>" is not a NAM A2 model - NAM Evo only supports A2 captures.`) visible over both the main rig and open browser overlays.
+
+### Fixed
+- **TONE3000 `Top` Sort & Instant Tab Switching:** Fixed `Top` (Most Downloaded) to send the official `sort=downloads-all-time` parameter, moved thumbnail fetches onto a dedicated background thread so switching `Trending / Top / Latest / Favorites` or gear tabs is instant, and added a request generation guard so stale responses never overwrite the active tab.
+- **Ableton Live Configure & Automation Alignment:** Standardized all Power and Input/Output Mute parameters to `1.0 = On / 0.0 = Off` polarity (automatically backwards-compatible with existing `.namevo` presets) and added proper VST3 `beginChangeGesture()` / `endChangeGesture()` calls across all buttons and knobs.
+
 ## [0.2.4] - 2026-12-07
 
 ### Added
