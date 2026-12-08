@@ -146,7 +146,9 @@ public:
 
 private:
   void enqueue(std::function<void()> job);
+  void enqueue_thumb(std::function<void()> job);
   void worker_loop();
+  void thumb_worker_loop();
   bool refresh_token_locked();
   juce::String http_get_json(const juce::String& url, const juce::String& bearer, int& out_status) const;
 
@@ -169,6 +171,12 @@ private:
   std::condition_variable queue_cv_;
   std::vector<std::function<void()>> queue_;
   std::thread worker_;
+
+  std::mutex thumb_queue_mutex_;
+  std::condition_variable thumb_queue_cv_;
+  std::vector<std::function<void()>> thumb_queue_;
+  std::thread thumb_worker_;
+
   std::thread oauth_thread_;
 };
 } // namespace namevo::plugin
