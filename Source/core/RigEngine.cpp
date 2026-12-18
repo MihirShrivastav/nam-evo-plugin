@@ -16,6 +16,7 @@ void RigEngine::prepare(double sample_rate, int max_block_size)
   cpu_supported_ = namturbo::check_cpu().supported;
 
   in_calib_gain_.prepare(sample_rate_, 10.0);
+  in_calib_gain_r_.prepare(sample_rate_, 10.0);
   out_norm_gain_.prepare(sample_rate_, 10.0);
   st_gain_l_.prepare(sample_rate_, 10.0);
   st_gain_r_.prepare(sample_rate_, 10.0);
@@ -41,6 +42,7 @@ void RigEngine::prepare(double sample_rate, int max_block_size)
 
   update_calibration_gains();
   in_calib_gain_.reset(db_to_gain(computed_calib_.input_gain_db));
+  in_calib_gain_r_.reset(db_to_gain(computed_calib_.input_gain_r_db));
   out_norm_gain_.reset(db_to_gain(computed_calib_.output_gain_db));
 }
 
@@ -55,6 +57,7 @@ void RigEngine::reset() noexcept
   tuner_.reset();
   monitor_.reset();
   in_calib_gain_.reset(db_to_gain(computed_calib_.input_gain_db));
+  in_calib_gain_r_.reset(db_to_gain(computed_calib_.input_gain_r_db));
   out_norm_gain_.reset(db_to_gain(computed_calib_.output_gain_db));
 }
 
@@ -120,6 +123,7 @@ void RigEngine::update_calibration_gains() noexcept
 {
   computed_calib_ = Calibration::compute(calib_params_, primary_model_info(), fallback_loudness_lufs_);
   in_calib_gain_.set_target(db_to_gain(computed_calib_.input_gain_db));
+  in_calib_gain_r_.set_target(db_to_gain(computed_calib_.input_gain_r_db));
   out_norm_gain_.set_target(db_to_gain(computed_calib_.output_gain_db));
 }
 
@@ -169,22 +173,26 @@ void RigEngine::process(const float* in_l, const float* in_r,
       }
     }
 
-    // 2. Apply input calibration gain into pre-allocated scratch buffers.
+    // 2. Apply input calibration & L/R trim gain into pre-allocated scratch buffers.
     float* wl = tmp_l_.data();
     float* wr = tmp_r_.data();
-    if (in_calib_gain_.is_smoothing())
+    if (in_calib_gain_.is_smoothing() || in_calib_gain_r_.is_smoothing())
     {
       for (int i = 0; i < k; ++i)
       {
-        const float g = in_calib_gain_.next();
-        wl[i] = src_l ? (src_l[i] * g) : 0.0f;
-        wr[i] = src_r ? (src_r[i] * g) : wl[i];
+        const float gl = in_calib_gain_.next();
+        const float gr = in_calib_gain_r_.next();
+        const float sl = src_l ? src_l[i] : 0.0f;
+        const float sr = src_r ? src_r[i] : sl;
+        wl[i] = sl * gl;
+        wr[i] = sr * gr;
       }
     }
     else
     {
-      const float g = in_calib_gain_.current();
-      if (g == 1.0f)
+      const float gl = in_calib_gain_.current();
+      const float gr = in_calib_gain_r_.current();
+      if (gl == 1.0f && gr == 1.0f)
       {
         if (src_l) std::memcpy(wl, src_l, static_cast<std::size_t>(k) * sizeof(float));
         else std::fill_n(wl, k, 0.0f);
@@ -195,8 +203,10 @@ void RigEngine::process(const float* in_l, const float* in_r,
       {
         for (int i = 0; i < k; ++i)
         {
-          wl[i] = src_l ? (src_l[i] * g) : 0.0f;
-          wr[i] = src_r ? (src_r[i] * g) : wl[i];
+          const float sl = src_l ? src_l[i] : 0.0f;
+          const float sr = src_r ? src_r[i] : sl;
+          wl[i] = sl * gl;
+          wr[i] = sr * gr;
         }
       }
     }

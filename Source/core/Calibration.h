@@ -30,13 +30,16 @@ struct CalibrationParams
   double interface_input_dbu = 12.5;
   bool output_norm_enabled = true;
   double target_lufs = -18.0;
-  float manual_input_trim_db = 0.0f;  // -24..+24 dB
-  float manual_output_trim_db = 0.0f; // -24..+24 dB
+  float manual_input_trim_db = 0.0f;   // -24..+24 dB (Mono / Stereo Left)
+  float manual_input_trim_r_db = 0.0f; // -24..+24 dB (Stereo Right when unlinked)
+  bool input_trim_linked = true;
+  float manual_output_trim_db = 0.0f;  // -24..+24 dB
 };
 
 struct ComputedCalibration
 {
   float input_gain_db = 0.0f;
+  float input_gain_r_db = 0.0f;
   float output_gain_db = 0.0f;
   bool used_input_metadata = false;
   bool used_output_metadata = false;

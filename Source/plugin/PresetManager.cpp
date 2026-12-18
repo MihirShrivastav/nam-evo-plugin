@@ -334,6 +334,8 @@ juce::String PresetManager::to_json(const RigPreset& preset, const AssetLibrary*
     c->setProperty("output_norm_enabled", preset.calibration.output_norm_enabled);
     c->setProperty("target_lufs", preset.calibration.target_lufs);
     c->setProperty("manual_input_trim_db", preset.calibration.manual_input_trim_db);
+    c->setProperty("manual_input_trim_r_db", preset.calibration.manual_input_trim_r_db);
+    c->setProperty("input_trim_linked", preset.calibration.input_trim_linked);
     c->setProperty("manual_output_trim_db", preset.calibration.manual_output_trim_db);
     root->setProperty("calibration", juce::var(c));
   }
@@ -434,6 +436,12 @@ bool PresetManager::from_json(const juce::String& json_text,
     if (c->hasProperty("output_norm_enabled")) p.calibration.output_norm_enabled = static_cast<bool>(c->getProperty("output_norm_enabled"));
     if (c->hasProperty("target_lufs")) p.calibration.target_lufs = static_cast<double>(c->getProperty("target_lufs"));
     p.calibration.manual_input_trim_db = static_cast<float>(c->getProperty("manual_input_trim_db"));
+    p.calibration.manual_input_trim_r_db = c->hasProperty("manual_input_trim_r_db")
+                                               ? static_cast<float>(c->getProperty("manual_input_trim_r_db"))
+                                               : p.calibration.manual_input_trim_db;
+    p.calibration.input_trim_linked = c->hasProperty("input_trim_linked")
+                                          ? static_cast<bool>(c->getProperty("input_trim_linked"))
+                                          : true;
     p.calibration.manual_output_trim_db = static_cast<float>(c->getProperty("manual_output_trim_db"));
   }
 

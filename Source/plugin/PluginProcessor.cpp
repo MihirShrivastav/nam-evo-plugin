@@ -62,6 +62,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout NamEvoAudioProcessor::create
   add_bool("output_norm_on", "Output Normalization", true);
   add_float("target_lufs", "Target LUFS", -24.0f, -8.0f, -18.0f);
   add_float("in_trim_db", "Input Trim", -24.0f, 24.0f, 0.0f);
+  add_float("in_trim_r_db", "Input Trim R", -24.0f, 24.0f, 0.0f);
+  add_bool("in_trim_link", "Input Trim Link", true);
   add_float("out_trim_db", "Output Trim", -24.0f, 24.0f, 0.0f);
   add_bool("safety_limiter", "Safety Limiter", true);
   add_float("limiter_ceiling_db", "Limiter Ceiling", -12.0f, 0.0f, -0.3f);
@@ -215,6 +217,8 @@ void NamEvoAudioProcessor::cache_param_pointers()
   p_out_norm_on_ = apvts_.getRawParameterValue("output_norm_on");
   p_target_lufs_ = apvts_.getRawParameterValue("target_lufs");
   p_in_trim_ = apvts_.getRawParameterValue("in_trim_db");
+  p_in_trim_r_ = apvts_.getRawParameterValue("in_trim_r_db");
+  p_in_trim_link_ = apvts_.getRawParameterValue("in_trim_link");
   p_out_trim_ = apvts_.getRawParameterValue("out_trim_db");
   p_limiter_on_ = apvts_.getRawParameterValue("safety_limiter");
   p_limiter_ceil_ = apvts_.getRawParameterValue("limiter_ceiling_db");
@@ -356,7 +360,11 @@ void NamEvoAudioProcessor::sync_params_to_engine() noexcept
   cp.interface_input_dbu = static_cast<double>(p_iface_dbu_->load(std::memory_order_relaxed));
   cp.output_norm_enabled = p_out_norm_on_->load(std::memory_order_relaxed) > 0.5f;
   cp.target_lufs = static_cast<double>(p_target_lufs_->load(std::memory_order_relaxed));
+  const bool st_in = (p_stereo_input_->load(std::memory_order_relaxed) > 0.5f) ||
+                     (static_cast<int>(std::lround(p_split_mode_->load(std::memory_order_relaxed))) == 2);
   cp.manual_input_trim_db = p_in_trim_->load(std::memory_order_relaxed);
+  cp.manual_input_trim_r_db = p_in_trim_r_->load(std::memory_order_relaxed);
+  cp.input_trim_linked = !st_in || (p_in_trim_link_->load(std::memory_order_relaxed) > 0.5f);
   cp.manual_output_trim_db = p_out_trim_->load(std::memory_order_relaxed);
   engine_.set_calibration_params(cp);
 
@@ -1018,6 +1026,8 @@ void NamEvoAudioProcessor::apply_preset(const RigPreset& preset)
   set_param_value(apvts_, "output_norm_on", preset.calibration.output_norm_enabled ? 1.0f : 0.0f);
   set_param_value(apvts_, "target_lufs", static_cast<float>(preset.calibration.target_lufs));
   set_param_value(apvts_, "in_trim_db", preset.calibration.manual_input_trim_db);
+  set_param_value(apvts_, "in_trim_r_db", preset.calibration.manual_input_trim_r_db);
+  set_param_value(apvts_, "in_trim_link", preset.calibration.input_trim_linked ? 1.0f : 0.0f);
   set_param_value(apvts_, "out_trim_db", preset.calibration.manual_output_trim_db);
   set_param_value(apvts_, "safety_limiter", preset.safety_limiter_enabled ? 1.0f : 0.0f);
   set_param_value(apvts_, "limiter_ceiling_db", preset.limiter_ceiling_db);

@@ -177,6 +177,8 @@ private:
   std::atomic<float>* p_out_norm_on_ = nullptr;
   std::atomic<float>* p_target_lufs_ = nullptr;
   std::atomic<float>* p_in_trim_ = nullptr;
+  std::atomic<float>* p_in_trim_r_ = nullptr;
+  std::atomic<float>* p_in_trim_link_ = nullptr;
   std::atomic<float>* p_out_trim_ = nullptr;
   std::atomic<float>* p_limiter_on_ = nullptr;
   std::atomic<float>* p_limiter_ceil_ = nullptr;

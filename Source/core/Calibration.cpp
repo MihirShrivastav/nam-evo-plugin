@@ -17,13 +17,16 @@ ComputedCalibration Calibration::compute(const CalibrationParams& params,
 {
   ComputedCalibration out{};
   double in_db = static_cast<double>(params.manual_input_trim_db);
+  double in_r_db = params.input_trim_linked ? in_db : static_cast<double>(params.manual_input_trim_r_db);
   double out_db = static_cast<double>(params.manual_output_trim_db);
 
   if (info && params.input_calib_enabled)
   {
     if (auto cal = namturbo::input_calibration_db(*info, params.interface_input_dbu))
     {
-      in_db += std::clamp(*cal, -24.0, 24.0);
+      const double clamped = std::clamp(*cal, -24.0, 24.0);
+      in_db += clamped;
+      in_r_db += clamped;
       out.used_input_metadata = true;
     }
   }
@@ -49,6 +52,7 @@ ComputedCalibration Calibration::compute(const CalibrationParams& params,
   }
 
   out.input_gain_db = static_cast<float>(std::clamp(in_db, -36.0, 36.0));
+  out.input_gain_r_db = static_cast<float>(std::clamp(in_r_db, -36.0, 36.0));
   out.output_gain_db = static_cast<float>(std::clamp(out_db, -36.0, 36.0));
   return out;
 }

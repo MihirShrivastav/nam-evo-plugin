@@ -34,29 +34,48 @@ float get_param_default_norm(juce::AudioProcessorValueTreeState& apvts, const ju
   return 0.5f;
 }
 
+void mirror_linked_in_trim(juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float norm, bool with_gesture)
+{
+  if ((id != "in_trim_db" && id != "in_trim_r_db") || get_param_val(apvts, "in_trim_link") <= 0.5f)
+    return;
+  const juce::String other = (id == "in_trim_db") ? "in_trim_r_db" : "in_trim_db";
+  if (auto* op = apvts.getParameter(other))
+  {
+    if (with_gesture) op->beginChangeGesture();
+    op->setValueNotifyingHost(std::clamp(norm, 0.0f, 1.0f));
+    if (with_gesture) op->endChangeGesture();
+  }
+}
+
 void set_param_norm(juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float norm)
 {
+  const float c = std::clamp(norm, 0.0f, 1.0f);
   if (auto* p = apvts.getParameter(id))
   {
     p->beginChangeGesture();
-    p->setValueNotifyingHost(std::clamp(norm, 0.0f, 1.0f));
+    p->setValueNotifyingHost(c);
     p->endChangeGesture();
   }
+  mirror_linked_in_trim(apvts, id, c, true);
 }
 
 void set_param_norm_drag(juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float norm)
 {
+  const float c = std::clamp(norm, 0.0f, 1.0f);
   if (auto* p = apvts.getParameter(id))
-    p->setValueNotifyingHost(std::clamp(norm, 0.0f, 1.0f));
+    p->setValueNotifyingHost(c);
+  mirror_linked_in_trim(apvts, id, c, false);
 }
 
 void set_param_plain(juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float plain)
 {
   if (auto* p = apvts.getParameter(id))
   {
+    const float n = p->convertTo0to1(plain);
     p->beginChangeGesture();
-    p->setValueNotifyingHost(p->convertTo0to1(plain));
+    p->setValueNotifyingHost(n);
     p->endChangeGesture();
+    mirror_linked_in_trim(apvts, id, n, true);
   }
 }
 
@@ -799,10 +818,13 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
 
     const bool stereo_in = state_.stereo_input;
     const bool in_cal = get_param_val(ap, "input_calib_on") > 0.5f;
+    const bool trim_link = get_param_val(ap, "in_trim_link") > 0.5f;
 
-    // Tier 1: Input | [Mono | Stereo] capsule toggle + Speaker/Mute button (flush right at 340 px).
+    // Tier 1: Input | [Link (stereo)] [Mono | Stereo] capsule toggle + Speaker/Mute button (flush right at 340 px).
     const float mute_x = hdr.right() - 28.0f;
     const RectF ch_cap{mute_x - 128.0f, tier1_y, 120.0f, 28.0f};
+    if (stereo_in)
+      add_pill(ch_cap.x - 56.0f, tier1_y, 48.0f, 28.0f, "in_trim_link", "Link", trim_link, palette::white);
     state_.inspector_capsules.push_back({ch_cap, palette::card});
     add_pill(ch_cap.x + 2.0f,  ch_cap.y + 2.0f, 58.0f, 24.0f, "input_mono",   "Mono",   !stereo_in, palette::white, PillIcon::None, PillStyle::CapsuleSeg);
     add_pill(ch_cap.x + 60.0f, ch_cap.y + 2.0f, 58.0f, 24.0f, "input_stereo", "Stereo",  stereo_in, palette::white, PillIcon::None, PillStyle::CapsuleSeg);
@@ -819,12 +841,23 @@ void NamEvoAudioProcessorEditor::rebuild_inspector_controls()
     add_pill(hdr.x + 32.0f,  tier2_y, 276.0f, 34.0f, "iface_menu", iface_lbl, false, palette::white);
     add_pill(hdr.x + 310.0f, tier2_y, 30.0f,  34.0f, "iface_next", "", false, palette::white, PillIcon::Next);
 
-    // Right knobs (left-aligned right next to Input!): Input Calib (top-right power dot) + In Trim.
+    // Right knobs (left-aligned right next to Input!): Input Calib (top-right power dot) + In Trim (L/R in Stereo).
     char dbu_b[24];
     std::snprintf(dbu_b, sizeof(dbu_b), "%.1f dBu", static_cast<double>(get_param_val(ap, "interface_dbu")));
     const auto cal_r = add_knob(0, 6, "interface_dbu", "Input Calib", dbu_b, palette::white, false, !in_cal);
     add_mini_pwr(cal_r, "input_calib_on", in_cal, palette::white);
-    add_knob(1, 6, "in_trim_db", "In Trim", KnobLogic::format_db(get_param_val(ap, "in_trim_db")), palette::white, true);
+    if (stereo_in)
+    {
+      add_group(1, 2, 6, "");
+      const float tl = get_param_val(ap, "in_trim_db");
+      const float tr = trim_link ? tl : get_param_val(ap, "in_trim_r_db");
+      add_knob(1, 6, "in_trim_db",   "In Trim L", KnobLogic::format_db(tl), palette::white, true, false, false);
+      add_knob(2, 6, "in_trim_r_db", "In Trim R", KnobLogic::format_db(tr), palette::white, true, false, false);
+    }
+    else
+    {
+      add_knob(1, 6, "in_trim_db", "In Trim", KnobLogic::format_db(get_param_val(ap, "in_trim_db")), palette::white, true);
+    }
   }
   else if (state_.selected_target == InspectorTarget::SplitMerge)
   {
@@ -3532,6 +3565,13 @@ void NamEvoAudioProcessorEditor::handle_pill_click(const juce::String& id)
   else if (id == "input_mute") { toggle_bool_param(ap, "input_mute"); }
   else if (id == "output_mute") { toggle_bool_param(ap, "output_mute"); }
   else if (id == "input_calib_on") { toggle_bool_param(ap, "input_calib_on"); }
+  else if (id == "in_trim_link")
+  {
+    const bool will_link = !(get_param_val(ap, "in_trim_link") > 0.5f);
+    set_param_plain(ap, "in_trim_link", will_link ? 1.0f : 0.0f);
+    if (will_link)
+      set_param_plain(ap, "in_trim_r_db", get_param_val(ap, "in_trim_db"));
+  }
   else if (id == "output_norm_on") { toggle_bool_param(ap, "output_norm_on"); }
   else if (id == "safety_limiter") { toggle_bool_param(ap, "safety_limiter"); }
   else if (id == "lufs_reset")
