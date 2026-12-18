@@ -70,6 +70,11 @@ private:
   void open_t3k_tone_info(const T3kToneCard& card);
   void toggle_t3k_favorite(int tone_id, bool want_fav);
   void load_t3k_model(const T3kModelItem& model);
+  void open_t3k_audio_file_picker();
+  void toggle_t3k_clip_recording();
+  void run_t3k_audio_match(std::vector<float> mono_samples, double sample_rate, const juce::String& label);
+  void trigger_t3k_similar_model(int model_id, const juce::String& title);
+  void apply_t3k_similar_page(int page);
   void handle_pill_click(const juce::String& id);
   void open_slot_context_menu(int row, int col, float px, float py);
   void open_knob_context_menu(const ui::KnobView& knob, float px, float py);
@@ -114,6 +119,8 @@ private:
   juce::uint32 t3k_caret_reset_ms_ = 0;
   uint64_t t3k_search_gen_ = 0;
   bool t3k_last_ir_only_ = false;
+  bool t3k_was_recording_ = false;
+  std::vector<T3kToneCard> t3k_similar_all_;
 
   // Smoothed / peak-hold numeric dB meter readout state (keeps bars fast at 60 Hz, numbers readable at ~6 Hz).
   float hold_top_db_ = -120.0f;

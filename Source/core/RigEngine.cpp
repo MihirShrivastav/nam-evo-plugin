@@ -35,6 +35,9 @@ void RigEngine::prepare(double sample_rate, int max_block_size)
 
   tmp_l_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
   tmp_r_.assign(static_cast<std::size_t>(max_block_size_), 0.0f);
+  clip_recording_.store(false, std::memory_order_release);
+  clip_write_pos_.store(0, std::memory_order_release);
+  clip_buf_.assign(static_cast<std::size_t>(std::ceil(sample_rate_ * 10.0)), 0.0f);
 
   update_calibration_gains();
   in_calib_gain_.reset(db_to_gain(computed_calib_.input_gain_db));
@@ -139,9 +142,32 @@ void RigEngine::process(const float* in_l, const float* in_r,
     float* dst_l = out_l ? (out_l + offset) : nullptr;
     float* dst_r = out_r ? (out_r + offset) : nullptr;
 
-    // 1. Raw pre-amp input metering & DI tuner tap.
+    // 1. Raw pre-amp input metering, DI tuner tap, and optional Tone2Vec clip capture.
     in_meter_.process(src_l, src_r, k);
     tuner_.push(src_l, k);
+    if (clip_recording_.load(std::memory_order_acquire) && !clip_buf_.empty())
+    {
+      const std::size_t pos = clip_write_pos_.load(std::memory_order_relaxed);
+      const std::size_t cap = clip_buf_.size();
+      if (pos < cap)
+      {
+        const std::size_t n_copy = std::min(static_cast<std::size_t>(k), cap - pos);
+        for (std::size_t i = 0; i < n_copy; ++i)
+        {
+          const float l = src_l ? src_l[i] : 0.0f;
+          const float r = src_r ? src_r[i] : l;
+          clip_buf_[pos + i] = 0.5f * (l + r);
+        }
+        const std::size_t next = pos + n_copy;
+        clip_write_pos_.store(next, std::memory_order_release);
+        if (next >= cap)
+          clip_recording_.store(false, std::memory_order_release);
+      }
+      else
+      {
+        clip_recording_.store(false, std::memory_order_release);
+      }
+    }
 
     // 2. Apply input calibration gain into pre-allocated scratch buffers.
     float* wl = tmp_l_.data();
@@ -279,5 +305,27 @@ void RigEngine::process(const float* in_l, const float* in_r,
 void RigEngine::service()
 {
   graph_.service();
+}
+
+void RigEngine::start_clip_capture() noexcept
+{
+  clip_recording_.store(false, std::memory_order_release);
+  clip_write_pos_.store(0, std::memory_order_release);
+  if (!clip_buf_.empty())
+    clip_recording_.store(true, std::memory_order_release);
+}
+
+std::vector<float> RigEngine::stop_clip_capture(double& out_sample_rate)
+{
+  clip_recording_.store(false, std::memory_order_release);
+  out_sample_rate = sample_rate_;
+  const std::size_t n = std::min(clip_write_pos_.load(std::memory_order_acquire), clip_buf_.size());
+  return std::vector<float>(clip_buf_.begin(), clip_buf_.begin() + static_cast<std::ptrdiff_t>(n));
+}
+
+float RigEngine::clip_recorded_seconds() const noexcept
+{
+  const std::size_t n = clip_write_pos_.load(std::memory_order_acquire);
+  return sample_rate_ > 0.0 ? static_cast<float>(static_cast<double>(n) / sample_rate_) : 0.0f;
 }
 } // namespace namevo::core

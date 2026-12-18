@@ -233,6 +233,9 @@ struct EditorViewState
   int t3k_page = 1;
   int t3k_total_pages = 1;
   bool t3k_loading = false;
+  bool t3k_recording = false;
+  float t3k_record_sec = 0.0f;
+  bool t3k_similar_mode = false;
   juce::String t3k_status;
   std::vector<plugin::T3kToneCard> t3k_tones;
   std::map<int, juce::Image> t3k_thumbs;

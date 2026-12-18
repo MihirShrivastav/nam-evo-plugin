@@ -90,6 +90,12 @@ public:
   [[nodiscard]] int latency_samples() const noexcept { return graph_.total_latency_samples(); }
   [[nodiscard]] bool cpu_supported() const noexcept { return cpu_supported_; }
 
+  // Lock-free live input clip recorder for TONE3000 Tone2Vec "Search by Audio" (up to 10 seconds).
+  void start_clip_capture() noexcept;
+  std::vector<float> stop_clip_capture(double& out_sample_rate);
+  [[nodiscard]] bool is_clip_recording() const noexcept { return clip_recording_.load(std::memory_order_acquire); }
+  [[nodiscard]] float clip_recorded_seconds() const noexcept;
+
 private:
   const namturbo::ModelInfo* primary_model_info() const noexcept;
 
@@ -126,5 +132,10 @@ private:
 
   std::vector<float> tmp_l_;
   std::vector<float> tmp_r_;
+
+  // Pre-allocated lock-free clip capture buffer (10 s mono at host sample rate).
+  std::vector<float> clip_buf_;
+  std::atomic<bool> clip_recording_{false};
+  std::atomic<std::size_t> clip_write_pos_{0};
 };
 } // namespace namevo::core

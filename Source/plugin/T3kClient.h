@@ -57,6 +57,10 @@ struct T3kToneCard
   int models_count = 0;
   bool is_a2 = true;
   bool favorited = false;
+  float similarity = -1.0f;         // >= 0.0 when returned by Tone2Vec similarity search
+  int matched_model_id = 0;         // specific matched model ID from /api/v1/models/similar
+  juce::String matched_model_name;
+  juce::String matched_model_url;
 };
 
 struct T3kModelItem
@@ -133,6 +137,22 @@ public:
   void download_model_async(const T3kModelItem& model,
                             std::function<void(bool ok, const juce::File& local_file, const juce::String& error)> on_done);
 
+  // Tone2Vec audio-similarity search (requires signed-in TONE3000 account).
+  // `mono_samples` must be 2..60 seconds at `sample_rate`; automatically resampled to 48 kHz 24-bit mono WAV.
+  void search_by_audio_async(std::vector<float> mono_samples,
+                             double sample_rate,
+                             T3kGearFilter gear,
+                             int limit,
+                             std::function<void(T3kSearchResult)> on_done);
+  void search_similar_to_model_async(int model_id,
+                                     T3kGearFilter gear,
+                                     int limit,
+                                     std::function<void(T3kSearchResult)> on_done);
+
+  // Encodes mono float samples to a mono 48 kHz 24-bit PCM WAV byte buffer (clamped to <= 60 s).
+  // Returns empty block if duration < 2.0 s or samples are empty.
+  static juce::MemoryBlock encode_mono_48k_24bit_wav(const std::vector<float>& mono_samples, double sample_rate);
+
   // Async thumbnail fetcher + in-memory juce::Image cache.
   void request_thumbnail_async(int tone_id, const juce::String& url, std::function<void()> on_ready);
   [[nodiscard]] juce::Image get_cached_thumbnail(int tone_id) const;
@@ -151,6 +171,10 @@ private:
   void thumb_worker_loop();
   bool refresh_token_locked();
   juce::String http_get_json(const juce::String& url, const juce::String& bearer, int& out_status) const;
+  juce::String http_post_json(const juce::String& url, const juce::String& bearer, const juce::String& json_body, int& out_status) const;
+  bool http_put_bytes(const juce::String& url, const juce::String& extra_headers, const juce::MemoryBlock& data, int& out_status) const;
+  juce::String ensure_valid_bearer();
+  static T3kSearchResult parse_similar_response(const juce::String& body);
 
   mutable std::mutex mutex_;
   juce::String client_id_;
