@@ -187,8 +187,10 @@ public:
 
 private:
   void process_range(int path, int col_begin, int col_end, float* buf, int n, const float* di_key) noexcept;
+  void process_range_stereo(int path, int col_begin, int col_end, float* buf_l, float* buf_r, int n, const float* di_l, const float* di_r) noexcept;
   [[nodiscard]] int range_latency(int path, int col_begin, int col_end) const noexcept;
   [[nodiscard]] bool range_has_enabled(int path, int col_begin, int col_end) const noexcept;
+  [[nodiscard]] bool range_has_stereo_nam(int path, int col_begin, int col_end) const noexcept;
   static void compute_pan_gains(float pan, float& gain_l, float& gain_r) noexcept;
 
   double sample_rate_ = 48000.0;
