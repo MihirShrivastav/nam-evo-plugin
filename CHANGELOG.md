@@ -2,6 +2,20 @@
 
 All notable changes to **NAM Evo** are documented in this file.
 
+## [0.2.6] - 2026-12-18
+
+### Added
+- **`namturbo v1.3.0` — Linear, Sequential & Native Stereo Models:**
+  - **Linear Models (`.nam`):** Full support for Linear FIR and zero-latency partitioned FFT models (including cabinet IRs and 1-second reverbs), running **1.7x–3.1x faster** than `NeuralAmpModelerCore`.
+  - **Sequential Composite Models:** Native playback of multi-stage `.nam` chains (e.g., A2 amp + Linear cab/reverb in a single capture), running **3.8x–4.2x faster** than `NeuralAmpModelerCore` with float32 machine-epsilon parity.
+  - **True Multichannel / Stereo Inference (`1->2` & `2->2`):** Stereo `.nam` captures route in true stereo through the signal graph and Auto-LUFS calibration, running **4.4x–16.9x faster** than `NeuralAmpModelerCore` across A2-Full and A2-Lite.
+- **TONE3000 `Tone2Vec` Search by Audio:**
+  - **Match WAV:** Upload any `.wav` audio clip from the TONE3000 browser to search for sonically similar captures via `Tone2Vec` embeddings.
+  - **Live `Rec Clip`:** Record up to 10 seconds directly from live guitar/DAW input (lock-free, zero audio-thread allocation) and match against TONE3000 in one click.
+  - **Find Similar & Similarity Scores:** Click **Find Similar** on any TONE3000 tone card to discover matching captures ranked with **`XX% Match`** badges.
+- **Stereo L/R Input Trim Controls:**
+  - Independent **`In Trim L`** and **`In Trim R`** controls (`-24` to `+24 dB`) with a **`Link`** toggle (on by default) in Stereo mode, featuring click-free gain smoothing and backwards-compatible preset persistence.
+
 ## [0.2.5] - 2026-12-09
 
 ### Added
