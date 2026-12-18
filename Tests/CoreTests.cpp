@@ -842,6 +842,21 @@ void test_nam_block_multichannel_and_sequential()
   const auto lufs = Calibration::measure_model_loudness_lufs(m_stereo, namturbo::Variant::Full);
   check(lufs.has_value() && *lufs > -60.0 && *lufs < 0.0,
         "Calibration::measure_model_loudness_lufs succeeds on 1->2 stereo model");
+
+  // 3. RigEngine lock-free live clip capture records mono mix without allocating on audio thread.
+  RigEngine rig;
+  rig.prepare(48000.0, 256);
+  rig.start_clip_capture();
+  check(rig.is_clip_recording(), "RigEngine::start_clip_capture activates recording");
+  std::vector<float> cl(256, 0.4f), cr(256, 0.2f), ol(256, 0.0f), or_(256, 0.0f);
+  for (int b = 0; b < 4; ++b)
+    rig.process(cl.data(), cr.data(), ol.data(), or_.data(), 256);
+  double cap_sr = 0.0;
+  const auto captured = rig.stop_clip_capture(cap_sr);
+  check(!rig.is_clip_recording() && std::abs(cap_sr - 48000.0) < 1.0 && captured.size() == 1024u,
+        "RigEngine::stop_clip_capture returns exact recorded sample count and rate");
+  check(!captured.empty() && std::abs(captured[0] - 0.3f) < 1e-4f,
+        "RigEngine clip capture records stereo-averaged mono input (0.5*(0.4+0.2)=0.3)");
 }
 } // namespace
 

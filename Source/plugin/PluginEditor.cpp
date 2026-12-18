@@ -1,5 +1,6 @@
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
+#include "core/WavLoader.h"
 #include "ui/KnobLogic.h"
 
 #include <algorithm>
@@ -191,6 +192,22 @@ void NamEvoAudioProcessorEditor::refresh_state()
   state_.t3k_has_client_id = processor_.t3k().has_client_id();
   state_.t3k_username = processor_.t3k().username();
   state_.t3k_caret_visible = (((juce::Time::getMillisecondCounter() - t3k_caret_reset_ms_) / 530u) % 2u) == 0u;
+  const bool rec_now = processor_.engine().is_clip_recording();
+  state_.t3k_recording = rec_now;
+  state_.t3k_record_sec = processor_.engine().clip_recorded_seconds();
+  if (t3k_was_recording_ && !rec_now)
+  {
+    // 10-second live capture cap reached automatically: submit the clip to Tone2Vec!
+    t3k_was_recording_ = false;
+    double sr = 48000.0;
+    auto samples = processor_.engine().stop_clip_capture(sr);
+    if (samples.size() >= static_cast<std::size_t>(sr * 2.0))
+      run_t3k_audio_match(std::move(samples), sr, "Live Clip");
+  }
+  else
+  {
+    t3k_was_recording_ = rec_now;
+  }
   state_.stereo_input = (get_param_val(ap, "stereo_input") > 0.5f) ||
                         (static_cast<int>(std::lround(get_param_val(ap, "split_mode"))) == 2);
   state_.split_mode = static_cast<core::SplitMode>(static_cast<int>(std::lround(get_param_val(ap, "split_mode"))));
@@ -1048,7 +1065,9 @@ void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
   {
     const auto r = Layout::t3kSheetRect();
     const RectF src_cap{r.x + 230.0f, r.y + 14.0f, 236.0f, 28.0f};
-    const RectF srch{r.x + 16.0f, r.y + 54.0f, r.w - 116.0f, 34.0f};
+    const float srch_w = state_.t3k_ir_only ? (r.w - 116.0f) : (r.w - 318.0f);
+    const RectF srch{r.x + 16.0f, r.y + 54.0f, srch_w, 34.0f};
+    const float go_w = state_.t3k_ir_only ? 76.0f : 70.0f;
     const float fy = r.y + 96.0f;
     const RectF sort_cap{r.x + 16.0f, fy, 276.0f, 28.0f};
     const float content_y = r.y + 136.0f;
@@ -1060,7 +1079,9 @@ void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
     else if (RectF{r.right() - 36.0f, r.y + 14.0f, 22.0f, 28.0f}.contains(pt.x, pt.y)) hov = "overlay_close";
     else if (state_.t3k_signed_in && RectF{r.right() - 114.0f, r.y + 14.0f, 72.0f, 28.0f}.contains(pt.x, pt.y)) hov = "t3k_signout";
     else if (!state_.t3k_signed_in && RectF{r.right() - 124.0f, r.y + 14.0f, 82.0f, 28.0f}.contains(pt.x, pt.y)) hov = "t3k_signin";
-    else if (RectF{srch.right() + 8.0f, srch.y, 76.0f, 34.0f}.contains(pt.x, pt.y)) hov = "t3k_search_go";
+    else if (RectF{srch.right() + 8.0f, srch.y, go_w, 34.0f}.contains(pt.x, pt.y)) hov = "t3k_search_go";
+    else if (!state_.t3k_ir_only && RectF{srch.right() + 8.0f + go_w + 8.0f, srch.y, 94.0f, 34.0f}.contains(pt.x, pt.y)) hov = "t3k_match_wav";
+    else if (!state_.t3k_ir_only && RectF{srch.right() + 8.0f + go_w + 8.0f + 94.0f + 8.0f, srch.y, 100.0f, 34.0f}.contains(pt.x, pt.y)) hov = "t3k_match_rec";
     else if (state_.t3k_search.isNotEmpty() && RectF{srch.right() - 28.0f, srch.y + 4.0f, 24.0f, 26.0f}.contains(pt.x, pt.y)) hov = "t3k_search_clear";
     else if (RectF{sort_cap.x + 2.0f, sort_cap.y + 2.0f, 76.0f, 24.0f}.contains(pt.x, pt.y)) hov = "t3k_sort_0";
     else if (RectF{sort_cap.x + 78.0f, sort_cap.y + 2.0f, 50.0f, 24.0f}.contains(pt.x, pt.y)) hov = "t3k_sort_3";
@@ -1069,6 +1090,7 @@ void NamEvoAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
     else if (state_.t3k_selected_tone_id > 0)
     {
       if (RectF{r.x + 16.0f, content_y, 118.0f, 28.0f}.contains(pt.x, pt.y)) hov = "t3k_models_back";
+      else if (!state_.t3k_ir_only && !state_.t3k_models.empty() && RectF{r.right() - 334.0f, content_y, 102.0f, 28.0f}.contains(pt.x, pt.y)) hov = "t3k_detail_similar";
       else if (RectF{r.right() - 226.0f, content_y, 98.0f, 28.0f}.contains(pt.x, pt.y)) hov = "t3k_detail_fav";
       else if (RectF{r.right() - 122.0f, content_y, 106.0f, 28.0f}.contains(pt.x, pt.y)) hov = "t3k_detail_web";
       else
@@ -1871,8 +1893,10 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
       return;
     }
 
-    // Search bar
-    const RectF srch{r.x + 16.0f, r.y + 54.0f, r.w - 116.0f, 34.0f};
+    // Search bar (+ Tone2Vec Match WAV / Rec Clip in NAM mode)
+    const float srch_w = state_.t3k_ir_only ? (r.w - 116.0f) : (r.w - 318.0f);
+    const RectF srch{r.x + 16.0f, r.y + 54.0f, srch_w, 34.0f};
+    const float go_w = state_.t3k_ir_only ? 76.0f : 70.0f;
     if (srch.contains(pt.x, pt.y))
     {
       if (state_.t3k_search.isNotEmpty() && RectF{srch.right() - 28.0f, srch.y + 4.0f, 24.0f, 26.0f}.contains(pt.x, pt.y))
@@ -1887,11 +1911,26 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
       repaint();
       return;
     }
-    if (RectF{srch.right() + 8.0f, srch.y, 76.0f, 34.0f}.contains(pt.x, pt.y))
+    if (RectF{srch.right() + 8.0f, srch.y, go_w, 34.0f}.contains(pt.x, pt.y))
     {
       state_.t3k_selected_tone_id = -1;
       trigger_t3k_search(1);
       return;
+    }
+    if (!state_.t3k_ir_only)
+    {
+      const float wav_x = srch.right() + 8.0f + go_w + 8.0f;
+      if (RectF{wav_x, srch.y, 94.0f, 34.0f}.contains(pt.x, pt.y))
+      {
+        open_t3k_audio_file_picker();
+        return;
+      }
+      const float rec_x = wav_x + 94.0f + 8.0f;
+      if (RectF{rec_x, srch.y, 100.0f, 34.0f}.contains(pt.x, pt.y))
+      {
+        toggle_t3k_clip_recording();
+        return;
+      }
     }
 
     // Sort & Gear filter pills
@@ -1943,6 +1982,12 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
         state_.t3k_selected_tone_id = -1;
         state_.t3k_models.clear();
         repaint();
+        return;
+      }
+      if (!state_.t3k_ir_only && !state_.t3k_models.empty() &&
+          RectF{r.right() - 334.0f, content_y, 102.0f, 28.0f}.contains(pt.x, pt.y))
+      {
+        trigger_t3k_similar_model(state_.t3k_models.front().id, state_.t3k_selected_card.title);
         return;
       }
       if (RectF{r.right() - 226.0f, content_y, 98.0f, 28.0f}.contains(pt.x, pt.y))
@@ -2008,12 +2053,18 @@ void NamEvoAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
     // Pagination
     if (RectF{r.right() - 178.0f, footer_y, 28.0f, 26.0f}.contains(pt.x, pt.y) && state_.t3k_page > 1)
     {
-      trigger_t3k_search(state_.t3k_page - 1);
+      if (state_.t3k_similar_mode)
+        apply_t3k_similar_page(state_.t3k_page - 1);
+      else
+        trigger_t3k_search(state_.t3k_page - 1);
       return;
     }
     if (RectF{r.right() - 44.0f, footer_y, 28.0f, 26.0f}.contains(pt.x, pt.y) && state_.t3k_page < state_.t3k_total_pages)
     {
-      trigger_t3k_search(state_.t3k_page + 1);
+      if (state_.t3k_similar_mode)
+        apply_t3k_similar_page(state_.t3k_page + 1);
+      else
+        trigger_t3k_search(state_.t3k_page + 1);
       return;
     }
     return;
@@ -3962,6 +4013,8 @@ void NamEvoAudioProcessorEditor::trigger_t3k_search(int page)
 {
   const uint64_t gen = ++t3k_search_gen_;
   t3k_last_ir_only_ = state_.t3k_ir_only;
+  state_.t3k_similar_mode = false;
+  t3k_similar_all_.clear();
   state_.t3k_page = std::max(1, page);
   state_.t3k_loading = true;
   state_.t3k_tones.clear();
@@ -4195,6 +4248,191 @@ void NamEvoAudioProcessorEditor::load_t3k_model(const T3kModelItem& model)
         if (m.name == mname) m.cached_locally = true;
       ed->refresh_state();
       ed->repaint();
+    });
+  });
+}
+
+void NamEvoAudioProcessorEditor::open_t3k_audio_file_picker()
+{
+  if (!processor_.t3k().is_signed_in())
+  {
+    state_.t3k_status = "Sign in to TONE3000 to use Match WAV.";
+    repaint();
+    return;
+  }
+  folder_chooser_ = std::make_unique<juce::FileChooser>(
+      "Choose a 2-60s Guitar/Bass WAV Recording for Tone2Vec Match",
+      juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+      "*.wav");
+  auto chooser_flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+  juce::Component::SafePointer<NamEvoAudioProcessorEditor> safe_this(this);
+  folder_chooser_->launchAsync(chooser_flags, [safe_this](const juce::FileChooser& fc)
+  {
+    auto* ed = safe_this.getComponent();
+    if (!ed) return;
+    const auto file = fc.getResult();
+    if (!file.existsAsFile())
+      return;
+    auto wav = core::load_wav_file(file.getFullPathName().toStdString());
+    if (!wav.ok() || wav.left.empty())
+    {
+      ed->state_.t3k_status = "Could not read WAV file.";
+      ed->repaint();
+      return;
+    }
+    std::vector<float> mono = std::move(wav.left);
+    if (!wav.right.empty() && wav.right.size() == mono.size())
+    {
+      for (std::size_t i = 0; i < mono.size(); ++i)
+        mono[i] = 0.5f * (mono[i] + wav.right[i]);
+    }
+    ed->run_t3k_audio_match(std::move(mono), wav.sample_rate, file.getFileName());
+  });
+}
+
+void NamEvoAudioProcessorEditor::toggle_t3k_clip_recording()
+{
+  if (!processor_.t3k().is_signed_in())
+  {
+    state_.t3k_status = "Sign in to TONE3000 to use Rec Clip.";
+    repaint();
+    return;
+  }
+  if (!processor_.engine().is_clip_recording())
+  {
+    processor_.engine().start_clip_capture();
+    t3k_was_recording_ = true;
+    state_.t3k_recording = true;
+    state_.t3k_record_sec = 0.0f;
+    state_.t3k_status = "Recording input... play 2-10s then click Stop.";
+    repaint();
+    return;
+  }
+
+  t3k_was_recording_ = false;
+  double sr = 48000.0;
+  auto samples = processor_.engine().stop_clip_capture(sr);
+  state_.t3k_recording = false;
+  if (samples.size() < static_cast<std::size_t>(sr * 2.0))
+  {
+    state_.t3k_status = "Clip too short - record at least 2 seconds of audio.";
+    repaint();
+    return;
+  }
+  run_t3k_audio_match(std::move(samples), sr, "Live Clip");
+}
+
+void NamEvoAudioProcessorEditor::apply_t3k_similar_page(int page)
+{
+  constexpr int kPerPage = 6;
+  const int total = static_cast<int>(t3k_similar_all_.size());
+  state_.t3k_total_pages = std::max(1, (total + kPerPage - 1) / kPerPage);
+  state_.t3k_page = std::clamp(page, 1, state_.t3k_total_pages);
+  state_.t3k_tones.clear();
+  const int start = (state_.t3k_page - 1) * kPerPage;
+  const int end = std::min(total, start + kPerPage);
+  for (int i = start; i < end; ++i)
+    state_.t3k_tones.push_back(t3k_similar_all_[static_cast<std::size_t>(i)]);
+
+  juce::Component::SafePointer<NamEvoAudioProcessorEditor> safe_this(this);
+  for (const auto& card : state_.t3k_tones)
+  {
+    const auto cached = processor_.t3k().get_cached_thumbnail(card.id);
+    if (cached.isValid())
+    {
+      state_.t3k_thumbs[card.id] = cached;
+    }
+    else if (card.thumbnail_url.isNotEmpty())
+    {
+      const int tid = card.id;
+      processor_.t3k().request_thumbnail_async(tid, card.thumbnail_url, [safe_this, tid]
+      {
+        juce::MessageManager::callAsync([safe_this, tid]
+        {
+          if (auto* e2 = safe_this.getComponent())
+          {
+            const auto img = e2->processor_.t3k().get_cached_thumbnail(tid);
+            if (img.isValid())
+            {
+              e2->state_.t3k_thumbs[tid] = img;
+              e2->repaint();
+            }
+          }
+        });
+      });
+    }
+  }
+  repaint();
+}
+
+void NamEvoAudioProcessorEditor::run_t3k_audio_match(std::vector<float> mono_samples,
+                                                     double sample_rate,
+                                                     const juce::String& label)
+{
+  const uint64_t gen = ++t3k_search_gen_;
+  state_.t3k_selected_tone_id = -1;
+  state_.t3k_models.clear();
+  state_.t3k_similar_mode = true;
+  t3k_similar_all_.clear();
+  state_.t3k_tones.clear();
+  state_.t3k_loading = true;
+  state_.t3k_status = "Matching \"" + label + "\" with Tone2Vec...";
+  repaint();
+
+  juce::Component::SafePointer<NamEvoAudioProcessorEditor> safe_this(this);
+  processor_.t3k().search_by_audio_async(std::move(mono_samples), sample_rate, state_.t3k_gear, 24,
+                                         [safe_this, gen, label](T3kSearchResult res)
+  {
+    juce::MessageManager::callAsync([safe_this, gen, label, res = std::move(res)]() mutable
+    {
+      auto* ed = safe_this.getComponent();
+      if (!ed || gen != ed->t3k_search_gen_) return;
+      ed->state_.t3k_loading = false;
+      if (!res.ok)
+      {
+        ed->state_.t3k_status = res.error;
+        ed->repaint();
+        return;
+      }
+      ed->t3k_similar_all_ = std::move(res.tones);
+      ed->state_.t3k_status = "Tone2Vec: " + juce::String(static_cast<int>(ed->t3k_similar_all_.size())) +
+                              " matches for \"" + label + "\"";
+      ed->apply_t3k_similar_page(1);
+    });
+  });
+}
+
+void NamEvoAudioProcessorEditor::trigger_t3k_similar_model(int model_id, const juce::String& title)
+{
+  const uint64_t gen = ++t3k_search_gen_;
+  state_.t3k_selected_tone_id = -1;
+  state_.t3k_models.clear();
+  state_.t3k_similar_mode = true;
+  t3k_similar_all_.clear();
+  state_.t3k_tones.clear();
+  state_.t3k_loading = true;
+  state_.t3k_status = "Finding tones similar to \"" + title + "\"...";
+  repaint();
+
+  juce::Component::SafePointer<NamEvoAudioProcessorEditor> safe_this(this);
+  processor_.t3k().search_similar_to_model_async(model_id, state_.t3k_gear, 24,
+                                                 [safe_this, gen, title](T3kSearchResult res)
+  {
+    juce::MessageManager::callAsync([safe_this, gen, title, res = std::move(res)]() mutable
+    {
+      auto* ed = safe_this.getComponent();
+      if (!ed || gen != ed->t3k_search_gen_) return;
+      ed->state_.t3k_loading = false;
+      if (!res.ok)
+      {
+        ed->state_.t3k_status = res.error;
+        ed->repaint();
+        return;
+      }
+      ed->t3k_similar_all_ = std::move(res.tones);
+      ed->state_.t3k_status = "Similar to \"" + title + "\" (" +
+                              juce::String(static_cast<int>(ed->t3k_similar_all_.size())) + ")";
+      ed->apply_t3k_similar_page(1);
     });
   });
 }

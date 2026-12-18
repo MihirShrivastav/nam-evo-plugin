@@ -2,6 +2,7 @@
 
 #include "plugin/AssetLibrary.h"
 #include "plugin/PresetManager.h"
+#include "core/WavLoader.h"
 
 #include <algorithm>
 #include <array>
@@ -355,6 +356,384 @@ juce::String T3kClient::http_get_json(const juce::String& url_str, const juce::S
   if (auto stream = url.createInputStream(opts))
     return stream->readEntireStreamAsString();
   return {};
+}
+
+juce::String T3kClient::http_post_json(const juce::String& url_str,
+                                       const juce::String& bearer,
+                                       const juce::String& json_body,
+                                       int& out_status) const
+{
+  out_status = 0;
+  juce::String headers = "Accept: application/json\r\nContent-Type: application/json\r\nUser-Agent: NAMEvo/0.2\r\n";
+  if (bearer.isNotEmpty())
+    headers += "Authorization: Bearer " + bearer + "\r\n";
+
+  const juce::URL url = juce::URL(url_str).withPOSTData(json_body);
+  auto opts = juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inPostData)
+                  .withHttpRequestCmd("POST")
+                  .withExtraHeaders(headers)
+                  .withConnectionTimeoutMs(30000)
+                  .withStatusCode(&out_status);
+  if (auto stream = url.createInputStream(opts))
+    return stream->readEntireStreamAsString();
+  return {};
+}
+
+bool T3kClient::http_put_bytes(const juce::String& url_str,
+                               const juce::String& extra_headers,
+                               const juce::MemoryBlock& data,
+                               int& out_status) const
+{
+  out_status = 0;
+  // Use ParameterHandling::inAddress so JUCE preserves pre-signed query parameters (?X-Amz-Signature=...)
+  // in the URL instead of moving them into the PUT body, and send only the exact signed headers.
+  const juce::URL url = juce::URL(url_str).withPOSTData(data);
+  auto opts = juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+                  .withHttpRequestCmd("PUT")
+                  .withExtraHeaders(extra_headers)
+                  .withConnectionTimeoutMs(30000)
+                  .withStatusCode(&out_status);
+  if (auto stream = url.createInputStream(opts))
+  {
+    (void)stream->readEntireStreamAsString();
+    return out_status >= 200 && out_status < 300;
+  }
+  return false;
+}
+
+juce::String T3kClient::ensure_valid_bearer()
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (access_token_.isEmpty())
+    return {};
+  const auto now = juce::Time::currentTimeMillis();
+  if (token_expires_at_ms_ > 0 && now + 60000 > token_expires_at_ms_)
+  {
+    if (refresh_token_locked())
+      save_auth_state();
+  }
+  return access_token_;
+}
+
+juce::MemoryBlock T3kClient::encode_mono_48k_24bit_wav(const std::vector<float>& mono_samples, double sample_rate)
+{
+  if (mono_samples.empty() || sample_rate <= 0.0)
+    return {};
+
+  // Resample to 48 kHz if needed (TONE3000 Tone2Vec requires mono, 48 kHz, 24-bit WAV, 2..60 seconds).
+  std::vector<float> pcm48;
+  if (std::abs(sample_rate - 48000.0) > 1.0)
+    pcm48 = core::resample_ir(mono_samples, sample_rate, 48000.0);
+  else
+    pcm48 = mono_samples;
+
+  constexpr std::size_t kMinSamples = 48000u * 2u;  // 2 seconds
+  constexpr std::size_t kMaxSamples = 48000u * 60u; // 60 seconds
+  if (pcm48.size() < kMinSamples)
+    return {};
+  if (pcm48.size() > kMaxSamples)
+    pcm48.resize(kMaxSamples);
+
+  const uint32_t num_samples = static_cast<uint32_t>(pcm48.size());
+  const uint32_t data_bytes = num_samples * 3u;
+  const uint32_t riff_size = 36u + data_bytes;
+
+  juce::MemoryBlock out;
+  out.setSize(44u + data_bytes, false);
+  auto* dst = static_cast<uint8_t*>(out.getData());
+
+  auto write_u16 = [](uint8_t* p, uint16_t v) {
+    p[0] = static_cast<uint8_t>(v & 0xFFu);
+    p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+  };
+  auto write_u32 = [](uint8_t* p, uint32_t v) {
+    p[0] = static_cast<uint8_t>(v & 0xFFu);
+    p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    p[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+    p[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+  };
+
+  std::memcpy(dst + 0, "RIFF", 4);
+  write_u32(dst + 4, riff_size);
+  std::memcpy(dst + 8, "WAVE", 4);
+  std::memcpy(dst + 12, "fmt ", 4);
+  write_u32(dst + 16, 16u);          // PCM fmt chunk size
+  write_u16(dst + 20, 1u);           // PCM format
+  write_u16(dst + 22, 1u);           // mono
+  write_u32(dst + 24, 48000u);       // 48 kHz
+  write_u32(dst + 28, 48000u * 3u);  // byte rate
+  write_u16(dst + 32, 3u);           // block align
+  write_u16(dst + 34, 24u);          // 24 bits per sample
+  std::memcpy(dst + 36, "data", 4);
+  write_u32(dst + 40, data_bytes);
+
+  uint8_t* p = dst + 44;
+  for (uint32_t i = 0; i < num_samples; ++i)
+  {
+    const float clamped = std::clamp(pcm48[i], -1.0f, 1.0f);
+    const int32_t q = static_cast<int32_t>(std::llround(static_cast<double>(clamped) * 8388607.0));
+    const uint32_t u = static_cast<uint32_t>(q);
+    p[0] = static_cast<uint8_t>(u & 0xFFu);
+    p[1] = static_cast<uint8_t>((u >> 8) & 0xFFu);
+    p[2] = static_cast<uint8_t>((u >> 16) & 0xFFu);
+    p += 3;
+  }
+  return out;
+}
+
+T3kSearchResult T3kClient::parse_similar_response(const juce::String& body)
+{
+  T3kSearchResult res;
+  res.page = 1;
+  res.total_pages = 1;
+  const auto parsed = juce::JSON::parse(body);
+  const juce::Array<juce::var>* arr = nullptr;
+  if (const auto* root = parsed.getDynamicObject(); root && root->hasProperty("data"))
+    arr = root->getProperty("data").getArray();
+  else
+    arr = parsed.getArray();
+
+  if (arr)
+  {
+    for (const auto& item : *arr)
+    {
+      const auto* entry = item.getDynamicObject();
+      if (!entry)
+        continue;
+      const auto* tone = entry->getProperty("tone").getDynamicObject();
+      const auto* model = entry->getProperty("model").getDynamicObject();
+      if (!tone)
+        continue;
+
+      T3kToneCard card;
+      card.id = static_cast<int>(tone->getProperty("id"));
+      card.title = tone->getProperty("title").toString();
+      if (card.title.isEmpty())
+        card.title = tone->getProperty("name").toString();
+      if (const auto* u = tone->getProperty("user").getDynamicObject())
+        card.creator = u->getProperty("username").toString();
+      card.gear_label = pretty_gear(tone->getProperty("gear").toString());
+      card.platform_label = "NAM";
+      card.is_a2 = true;
+      card.license = tone->hasProperty("license") ? tone->getProperty("license").toString() : "T3K";
+      card.description = tone->hasProperty("description") ? tone->getProperty("description").toString().trim() : "";
+      card.url = tone->hasProperty("url") ? tone->getProperty("url").toString()
+                                          : ("https://www.tone3000.com/tones/" + juce::String(card.id));
+      card.favorited = (tone->hasProperty("is_favorite") && static_cast<bool>(tone->getProperty("is_favorite"))) ||
+                       (tone->hasProperty("is_favorited") && static_cast<bool>(tone->getProperty("is_favorited")));
+      card.downloads = static_cast<int>(tone->getProperty("downloads_count"));
+      card.models_count = std::max(1, static_cast<int>(tone->getProperty("models_count")));
+      if (tone->hasProperty("images"))
+      {
+        if (const auto* imgs = tone->getProperty("images").getArray(); imgs && !imgs->isEmpty())
+          card.thumbnail_url = (*imgs)[0].toString();
+      }
+      if (entry->hasProperty("similarity"))
+        card.similarity = static_cast<float>(static_cast<double>(entry->getProperty("similarity")));
+      if (model)
+      {
+        card.matched_model_id = static_cast<int>(model->getProperty("id"));
+        card.matched_model_name = model->getProperty("name").toString();
+        card.matched_model_url = model->getProperty("model_url").toString();
+      }
+      res.tones.push_back(std::move(card));
+    }
+  }
+  res.ok = true;
+  return res;
+}
+
+void T3kClient::search_by_audio_async(std::vector<float> mono_samples,
+                                      double sample_rate,
+                                      T3kGearFilter gear,
+                                      int limit,
+                                      std::function<void(T3kSearchResult)> on_done)
+{
+  enqueue([this, samples = std::move(mono_samples), sample_rate, gear, limit, cb = std::move(on_done)]() mutable
+  {
+    T3kSearchResult res;
+    const auto bearer = ensure_valid_bearer();
+    if (bearer.isEmpty())
+    {
+      res.error = "Sign in to TONE3000 to use Search by Audio.";
+      if (cb) cb(std::move(res));
+      return;
+    }
+
+    const auto wav = encode_mono_48k_24bit_wav(samples, sample_rate);
+    if (wav.getSize() == 0)
+    {
+      res.error = "Audio clip must be between 2 and 60 seconds long.";
+      if (cb) cb(std::move(res));
+      return;
+    }
+
+    // Step 1: Request pre-signed upload URL.
+    auto* up_req = new juce::DynamicObject();
+    up_req->setProperty("kind", "audio");
+    up_req->setProperty("filename", "riff.wav");
+    up_req->setProperty("size_bytes", static_cast<juce::int64>(wav.getSize()));
+    int status = 0;
+    const auto up_body = http_post_json(juce::String(kApiBase) + "/uploads",
+                                        bearer,
+                                        juce::JSON::toString(juce::var(up_req), false),
+                                        status);
+    if (up_body.isEmpty() || status >= 400)
+    {
+      res.error = "TONE3000 upload request failed (HTTP " + juce::String(status) + ").";
+      if (cb) cb(std::move(res));
+      return;
+    }
+
+    const auto up_json = juce::JSON::parse(up_body);
+    const auto* up_obj = up_json.getDynamicObject();
+    const juce::String upload_id = up_obj ? up_obj->getProperty("upload_id").toString() : juce::String();
+    const juce::String upload_url = up_obj ? up_obj->getProperty("url").toString() : juce::String();
+    if (upload_id.isEmpty() || upload_url.isEmpty())
+    {
+      res.error = "Invalid upload response from TONE3000.";
+      if (cb) cb(std::move(res));
+      return;
+    }
+
+    juce::String put_headers;
+    if (const auto* hdrs = up_obj->getProperty("headers").getDynamicObject())
+    {
+      for (const auto& kv : hdrs->getProperties())
+        put_headers += kv.name.toString() + ": " + kv.value.toString() + "\r\n";
+    }
+
+    // Step 2: PUT the 48 kHz 24-bit mono WAV bytes to the pre-signed URL.
+    int put_status = 0;
+    if (!http_put_bytes(upload_url, put_headers, wav, put_status))
+    {
+      res.error = "Audio upload failed (HTTP " + juce::String(put_status) + ").";
+      if (cb) cb(std::move(res));
+      return;
+    }
+
+    // Step 3: Embed audio with Tone2Vec.
+    auto* audio_obj = new juce::DynamicObject();
+    audio_obj->setProperty("upload_id", upload_id);
+    auto* emb_req = new juce::DynamicObject();
+    emb_req->setProperty("audio", juce::var(audio_obj));
+    int emb_status = 0;
+    const auto emb_body = http_post_json(juce::String(kApiBase) + "/embeddings",
+                                         bearer,
+                                         juce::JSON::toString(juce::var(emb_req), false),
+                                         emb_status);
+    if (emb_status == 422)
+    {
+      res.error = "Audio clip was too quiet or silent - record a louder guitar signal.";
+      if (cb) cb(std::move(res));
+      return;
+    }
+    if (emb_status == 503)
+    {
+      res.error = "TONE3000 Tone2Vec service is busy - please try again in a moment.";
+      if (cb) cb(std::move(res));
+      return;
+    }
+    if (emb_body.isEmpty() || emb_status >= 400)
+    {
+      res.error = "Tone2Vec embedding failed (HTTP " + juce::String(emb_status) + ").";
+      if (cb) cb(std::move(res));
+      return;
+    }
+
+    const auto emb_json = juce::JSON::parse(emb_body);
+    const auto* emb_obj = emb_json.getDynamicObject();
+    const juce::var vec = emb_obj ? emb_obj->getProperty("embedding") : juce::var();
+    if (!vec.isArray() || vec.getArray()->isEmpty())
+    {
+      res.error = "Tone2Vec returned an empty embedding vector.";
+      if (cb) cb(std::move(res));
+      return;
+    }
+
+    // Step 4: Find similar NAM A2 models.
+    auto* sim_req = new juce::DynamicObject();
+    sim_req->setProperty("embedding", vec);
+    sim_req->setProperty("limit", std::clamp(limit, 1, 25));
+    const auto g = gear_param_for(gear);
+    if (g.isNotEmpty())
+    {
+      juce::Array<juce::var> g_arr;
+      g_arr.add(g);
+      sim_req->setProperty("gear", juce::var(g_arr));
+    }
+
+    int sim_status = 0;
+    const auto sim_body = http_post_json(juce::String(kApiBase) + "/models/similar",
+                                         bearer,
+                                         juce::JSON::toString(juce::var(sim_req), false),
+                                         sim_status);
+    if (sim_body.isEmpty() || sim_status >= 400)
+    {
+      res.error = "Similarity search failed (HTTP " + juce::String(sim_status) + ").";
+      if (cb) cb(std::move(res));
+      return;
+    }
+
+    res = parse_similar_response(sim_body);
+    if (cb) cb(std::move(res));
+  });
+}
+
+void T3kClient::search_similar_to_model_async(int model_id,
+                                              T3kGearFilter gear,
+                                              int limit,
+                                              std::function<void(T3kSearchResult)> on_done)
+{
+  enqueue([this, model_id, gear, limit, cb = std::move(on_done)]() mutable
+  {
+    T3kSearchResult res;
+    if (model_id <= 0)
+    {
+      res.error = "Invalid model ID for similarity search.";
+      if (cb) cb(std::move(res));
+      return;
+    }
+    const auto bearer = ensure_valid_bearer();
+    if (bearer.isEmpty())
+    {
+      res.error = "Sign in to TONE3000 to find similar tones.";
+      if (cb) cb(std::move(res));
+      return;
+    }
+
+    auto* sim_req = new juce::DynamicObject();
+    sim_req->setProperty("model_id", model_id);
+    sim_req->setProperty("limit", std::clamp(limit, 1, 25));
+    const auto g = gear_param_for(gear);
+    if (g.isNotEmpty())
+    {
+      juce::Array<juce::var> g_arr;
+      g_arr.add(g);
+      sim_req->setProperty("gear", juce::var(g_arr));
+    }
+
+    int status = 0;
+    const auto body = http_post_json(juce::String(kApiBase) + "/models/similar",
+                                     bearer,
+                                     juce::JSON::toString(juce::var(sim_req), false),
+                                     status);
+    if (status == 404)
+    {
+      res.error = "This model does not have a Tone2Vec embedding yet.";
+      if (cb) cb(std::move(res));
+      return;
+    }
+    if (body.isEmpty() || status >= 400)
+    {
+      res.error = "Similar tones query failed (HTTP " + juce::String(status) + ").";
+      if (cb) cb(std::move(res));
+      return;
+    }
+
+    res = parse_similar_response(body);
+    if (cb) cb(std::move(res));
+  });
 }
 
 bool T3kClient::refresh_token_locked()

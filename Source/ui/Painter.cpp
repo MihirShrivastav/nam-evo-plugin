@@ -2089,8 +2089,9 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
       return;
     }
 
-    // Search bar (y = r.y + 54, full width minus Search button)
-    const RectF srch{r.x + 16.0f, r.y + 54.0f, r.w - 116.0f, 34.0f};
+    // Search bar (y = r.y + 54; in NAM mode includes Tone2Vec Match WAV + Rec Clip buttons)
+    const float srch_w = st.t3k_ir_only ? (r.w - 116.0f) : (r.w - 318.0f);
+    const RectF srch{r.x + 16.0f, r.y + 54.0f, srch_w, 34.0f};
     g.setColour(col(palette::card));
     g.fillRoundedRectangle(to_juce(srch), 9.0f);
     if (st.t3k_search_focused)
@@ -2114,8 +2115,22 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
     if (has_q)
       draw_pill(g, fonts, {{srch.right() - 28.0f, srch.y + 4.0f, 24.0f, 26.0f}, "t3k_search_clear", "x",
                            false, palette::white, st.hovered_id == "t3k_search_clear"});
-    draw_pill(g, fonts, {{srch.right() + 8.0f, srch.y, 76.0f, 34.0f}, "t3k_search_go", "Search",
+    const float go_w = st.t3k_ir_only ? 76.0f : 70.0f;
+    draw_pill(g, fonts, {{srch.right() + 8.0f, srch.y, go_w, 34.0f}, "t3k_search_go", "Search",
                          true, palette::text, st.hovered_id == "t3k_search_go"});
+    if (!st.t3k_ir_only)
+    {
+      const float wav_x = srch.right() + 8.0f + go_w + 8.0f;
+      draw_pill(g, fonts, {{wav_x, srch.y, 94.0f, 34.0f}, "t3k_match_wav", "Match WAV",
+                           false, palette::text, st.hovered_id == "t3k_match_wav"});
+      const float rec_x = wav_x + 94.0f + 8.0f;
+      const juce::String rec_lbl = st.t3k_recording
+                                       ? ("Stop " + juce::String(st.t3k_record_sec, 1) + "s")
+                                       : "Rec Clip";
+      draw_pill(g, fonts, {{rec_x, srch.y, 100.0f, 34.0f}, "t3k_match_rec", rec_lbl,
+                           st.t3k_recording, st.t3k_recording ? palette::namRed : palette::text,
+                           st.hovered_id == "t3k_match_rec"});
+    }
 
     // Filter bar (y = r.y + 96): Sort well (Trending | Top | Latest | Favorites) + Gear well + status readout
     const float fy = r.y + 96.0f;
@@ -2196,6 +2211,9 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
       draw_pill(g, fonts, {{r.x + 16.0f, content_y, 118.0f, 28.0f}, "t3k_models_back", "All Tones",
                            false, palette::white, st.hovered_id == "t3k_models_back", PillIcon::Prev});
 
+      if (!st.t3k_ir_only && !st.t3k_models.empty())
+        draw_pill(g, fonts, {{r.right() - 334.0f, content_y, 102.0f, 28.0f}, "t3k_detail_similar", "Find Similar",
+                             false, palette::green, st.hovered_id == "t3k_detail_similar"});
       draw_pill(g, fonts, {{r.right() - 226.0f, content_y, 98.0f, 28.0f}, "t3k_detail_fav",
                            sc.favorited ? "Favorited" : "Favorite",
                            sc.favorited, sc.favorited ? palette::namRed : palette::text, st.hovered_id == "t3k_detail_fav"});
@@ -2384,6 +2402,22 @@ void Painter::paint_overlay(juce::Graphics& g, const Fonts& fonts, const EditorV
         g.setColour(col(palette::textSub));
         g.setFont(badge_font);
         draw_crisp_text(g, badge_txt, to_juce(badge_r), juce::Justification::centred);
+
+        if (t.similarity >= 0.0f)
+        {
+          const int pct = std::clamp(static_cast<int>(std::lround(t.similarity * 100.0f)), 0, 100);
+          const juce::String sim_txt = juce::String(pct) + "% Match";
+          const float sim_w = std::ceil(juce::GlyphArrangement::getStringWidth(badge_font, sim_txt)) + 14.0f;
+          const RectF sim_r{badge_r.right() + 6.0f, row2_y + 1.0f, sim_w, 18.0f};
+          const uint32_t sim_col = (pct >= 80) ? palette::green : palette::gold;
+          g.setColour(col(sim_col).withAlpha(0.14f));
+          g.fillRoundedRectangle(to_juce(sim_r), 5.0f);
+          g.setColour(col(sim_col).withAlpha(0.45f));
+          g.drawRoundedRectangle(to_juce(sim_r), 5.0f, 1.0f);
+          g.setColour(col(sim_col));
+          g.setFont(badge_font);
+          draw_crisp_text(g, sim_txt, to_juce(sim_r), juce::Justification::centred);
+        }
 
         // Row 3: @creator + vector Download icon + vector Files icon (no dot separators)
         const float row3_y = card.y + 82.0f;
