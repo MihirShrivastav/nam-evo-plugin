@@ -19,7 +19,7 @@ option(NAMEVO_BUILD_SNAPSHOT_TOOL "Build optional UI screenshot generator tool" 
 include(FetchContent)
 
 # -------------------------------------------------------------------------------------------------
-# Dependency 1: namturbo (local sibling checkout if present, otherwise FetchContent pinned v1.2.1)
+# Dependency 1: namturbo (local sibling checkout if present, otherwise FetchContent pinned v1.3.0)
 # -------------------------------------------------------------------------------------------------
 set(NAMTURBO_DIR "" CACHE PATH "Optional path to a local nam-runtime-x86-turbo checkout")
 if(NOT NAMTURBO_DIR AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../nam-runtime-x86-turbo/CMakeLists.txt")
@@ -30,11 +30,11 @@ if(NAMTURBO_DIR)
   message(STATUS "NAM Evo: using local namturbo at ${NAMTURBO_DIR}")
   add_subdirectory("${NAMTURBO_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/namturbo-build" EXCLUDE_FROM_ALL)
 else()
-  message(STATUS "NAM Evo: fetching namturbo v1.2.1 via FetchContent")
+  message(STATUS "NAM Evo: fetching namturbo v1.3.0 via FetchContent")
   FetchContent_Declare(
     namturbo
     GIT_REPOSITORY https://github.com/MihirShrivastav/nam-runtime-x86-turbo.git
-    GIT_TAG v1.2.1
+    GIT_TAG v1.3.0
     GIT_SHALLOW TRUE
   )
   FetchContent_MakeAvailable(namturbo)

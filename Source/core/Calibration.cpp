@@ -96,14 +96,23 @@ std::optional<double> Calibration::measure_model_loudness_lufs(
   LufsMeter lufs;
   lufs.prepare(sr);
 
-  std::vector<float> out(kBlock, 0.0f);
+  const int in_ch = std::clamp(model->info().in_channels, 1, 8);
+  const int out_ch = std::clamp(model->info().out_channels, 1, 8);
+  std::vector<std::vector<float>> out_bufs(static_cast<std::size_t>(out_ch), std::vector<float>(kBlock, 0.0f));
+  const float* in_ptrs[8] = {};
+  float* out_ptrs[8] = {};
+  for (int oc = 0; oc < out_ch; ++oc)
+    out_ptrs[oc] = out_bufs[static_cast<std::size_t>(oc)].data();
+
   const int settle = static_cast<int>(std::round(sr * 0.1));
   for (int off = 0; off < total_samples; off += kBlock)
   {
     const int k = std::min(kBlock, total_samples - off);
-    proc.process(probe.data() + off, out.data(), k);
+    for (int ic = 0; ic < in_ch; ++ic)
+      in_ptrs[ic] = probe.data() + off;
+    proc.process_multi(in_ptrs, out_ptrs, k);
     if (off >= settle)
-      lufs.process(out.data(), out.data(), k);
+      lufs.process(out_ptrs[0], out_ch >= 2 ? out_ptrs[1] : out_ptrs[0], k);
   }
 
   const auto snap = lufs.snapshot();

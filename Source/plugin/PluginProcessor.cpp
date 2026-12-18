@@ -557,7 +557,7 @@ void NamEvoAudioProcessor::load_nam_async(int path, int slot, const juce::String
         slot_asset_paths_[static_cast<std::size_t>(res.path)][static_cast<std::size_t>(res.slot)].clear();
       const auto fname = juce::File(file_path).getFileNameWithoutExtension();
       if (res.unsupported_arch)
-        pending_toast_ = "\"" + fname + "\" is not a NAM A2 model - NAM Evo only supports A2 captures.";
+        pending_toast_ = "\"" + fname + "\" is not supported - NAM Evo supports NAM A2, Linear, and Sequential captures.";
       else if (!res.error.empty())
         pending_toast_ = "Could not load \"" + fname + "\": " + juce::String(res.error);
       return;

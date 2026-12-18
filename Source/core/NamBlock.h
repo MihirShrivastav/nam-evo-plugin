@@ -67,9 +67,12 @@ public:
   // Audio thread (real-time safe: zero allocations, zero locks).
   void set_params(const NamParams& params) noexcept;
   void process(const float* in, float* out, int n) noexcept;
+  void process_stereo(const float* in_l, const float* in_r, float* out_l, float* out_r, int n) noexcept;
 
   // Thread-safe queries.
   [[nodiscard]] bool has_model() const noexcept { return processor_ != nullptr; }
+  [[nodiscard]] int in_channels() const noexcept;
+  [[nodiscard]] int out_channels() const noexcept;
   [[nodiscard]] int latency_samples() const noexcept;
   [[nodiscard]] namturbo::Variant active_variant() const noexcept;
   [[nodiscard]] namturbo::PerfStats stats() const noexcept;
@@ -100,11 +103,15 @@ private:
   SmoothedValue in_gain_;
   SmoothedValue out_gain_;
   Biquad tight_hpf_;
+  Biquad tight_hpf_r_;
   ThreeBandEq eq_;
+  ThreeBandEq eq_r_;
 
   std::shared_ptr<const namturbo::Model> model_;
   std::shared_ptr<const namturbo::Model> pending_swap_model_;
   std::unique_ptr<namturbo::Processor> processor_;
   std::vector<float> scratch_;
+  std::vector<float> scratch_r_;
+  std::vector<float> scratch_extra_[6]; // for models with > 2 output channels (up to 8)
 };
 } // namespace namevo::core

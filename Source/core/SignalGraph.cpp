@@ -196,6 +196,73 @@ bool SignalGraph::range_has_enabled(int path, int col_begin, int col_end) const 
   return false;
 }
 
+bool SignalGraph::range_has_stereo_nam(int path, int col_begin, int col_end) const noexcept
+{
+  const int p = std::clamp(path, 0, kMaxRows - 1);
+  const int b = std::clamp(col_begin, 0, kMaxCols);
+  const int e = std::clamp(col_end, b, kMaxCols);
+  for (int i = b; i < e; ++i)
+  {
+    const auto& s = paths_[static_cast<std::size_t>(p)][static_cast<std::size_t>(i)];
+    if (s.enabled && s.kind == BlockKind::Nam && s.nam.has_model() &&
+        !s.nam.params().bypass && (s.nam.in_channels() >= 2 || s.nam.out_channels() >= 2))
+      return true;
+  }
+  return false;
+}
+
+void SignalGraph::process_range_stereo(int path, int col_begin, int col_end,
+                                       float* buf_l, float* buf_r, int n,
+                                       const float* di_l, const float* di_r) noexcept
+{
+  const int p = std::clamp(path, 0, kMaxRows - 1);
+  const int b = std::clamp(col_begin, 0, kMaxCols);
+  const int e = std::clamp(col_end, b, kMaxCols);
+  bool is_stereo = (di_r && di_r != di_l);
+  for (int i = b; i < e; ++i)
+  {
+    auto& s = paths_[static_cast<std::size_t>(p)][static_cast<std::size_t>(i)];
+    if (!s.enabled)
+      continue;
+    if (s.kind == BlockKind::Nam)
+    {
+      const bool block_multi = s.nam.has_model() && !s.nam.params().bypass &&
+                               (s.nam.in_channels() >= 2 || s.nam.out_channels() >= 2);
+      if (block_multi)
+      {
+        s.nam.process_stereo(buf_l, buf_r, buf_l, buf_r, n);
+        is_stereo = (s.nam.out_channels() >= 2);
+      }
+      else
+      {
+        if (is_stereo)
+        {
+          for (int k = 0; k < n; ++k)
+            buf_l[k] = 0.5f * (buf_l[k] + buf_r[k]);
+        }
+        s.nam.process(buf_l, buf_l, n);
+        std::memcpy(buf_r, buf_l, static_cast<std::size_t>(n) * sizeof(float));
+        is_stereo = false;
+      }
+    }
+    else if (s.kind == BlockKind::Gate)
+    {
+      s.gate.process(di_l, is_stereo ? di_r : di_l, buf_l, buf_r, n);
+    }
+    else if (s.kind == BlockKind::Ir)
+    {
+      if (is_stereo)
+      {
+        for (int k = 0; k < n; ++k)
+          buf_l[k] = 0.5f * (buf_l[k] + buf_r[k]);
+        is_stereo = false;
+      }
+      s.ir.process(buf_l, buf_l, n);
+      std::memcpy(buf_r, buf_l, static_cast<std::size_t>(n) * sizeof(float));
+    }
+  }
+}
+
 int SignalGraph::path_latency_samples(int path) const noexcept
 {
   return range_latency(path, 0, kMaxCols);
@@ -426,6 +493,17 @@ void SignalGraph::process(const float* in_l, const float* in_r,
           std::memcpy(out_l + offset, a, static_cast<std::size_t>(k) * sizeof(float));
         if (out_r != src_r)
           std::memcpy(out_r + offset, di_r, static_cast<std::size_t>(k) * sizeof(float));
+      }
+      else if (range_has_stereo_nam(0, 0, kMaxCols))
+      {
+        std::memcpy(b, di_r, static_cast<std::size_t>(k) * sizeof(float));
+        process_range_stereo(0, 0, kMaxCols, a, b, k, di_l, di_r);
+        for (int i = 0; i < k; ++i)
+        {
+          const float g = gain_a_.next();
+          if (out_l) out_l[offset + i] = a[i] * g * pan_al;
+          if (out_r) out_r[offset + i] = b[i] * g * pan_ar;
+        }
       }
       else
       {

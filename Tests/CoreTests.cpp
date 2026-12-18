@@ -807,6 +807,42 @@ void test_noise_gate_multiband_flat_and_learn()
   const double atten_db = 10.0 * std::log10(out_sq / std::max(1e-18, in_sq));
   check(atten_db < -10.0, "Learned multiband denoiser attenuates 60 Hz hum + 6 kHz hiss by > 10 dB");
 }
+
+void test_nam_block_multichannel_and_sequential()
+{
+  if (!namturbo::check_cpu().supported)
+    return;
+
+  // Build a 1->2 stereo Linear .nam model where L = +0.5*x[n], R = -0.25*x[n-1]
+  const std::string stereo_lin =
+      R"({"version":"0.6.0","architecture":"Linear","sample_rate":48000.0,)"
+      R"("config":{"receptive_field":2,"bias":false,"in_channels":1,"out_channels":2},)"
+      R"("weights":[0.5,0.0,0.0,-0.25]})";
+  auto m_stereo = namturbo::Model::load(stereo_lin.data(), stereo_lin.size());
+  check(m_stereo->info().in_channels == 1 && m_stereo->info().out_channels == 2,
+        "Loaded 1->2 stereo Linear .nam model via namturbo v1.3.0");
+
+  // 1. SignalGraph Mode B routes 1->2 NAM model in true stereo (distinct L and R).
+  SignalGraph g;
+  g.prepare(48000.0, 256);
+  g.slot(0, 0).enabled = true;
+  g.slot(0, 0).kind = BlockKind::Nam;
+  g.slot(0, 0).nam.set_model(m_stereo);
+
+  std::vector<float> in(64, 0.0f), out_l(64, 0.0f), out_r(64, 0.0f);
+  in[0] = 1.0f;
+  g.process(in.data(), in.data(), out_l.data(), out_r.data(), 64);
+
+  check(std::abs(out_l[0] - 0.5f) < 1e-4f && std::abs(out_l[1]) < 1e-4f,
+        "SignalGraph stereo NAM left output matches L impulse (+0.5 at t=0)");
+  check(std::abs(out_r[0]) < 1e-4f && std::abs(out_r[1] - (-0.25f)) < 1e-4f,
+        "SignalGraph stereo NAM right output matches R impulse (-0.25 at t=1)");
+
+  // 2. Offline LUFS calibration works on 1->2 multichannel models.
+  const auto lufs = Calibration::measure_model_loudness_lufs(m_stereo, namturbo::Variant::Full);
+  check(lufs.has_value() && *lufs > -60.0 && *lufs < 0.0,
+        "Calibration::measure_model_loudness_lufs succeeds on 1->2 stereo model");
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -833,6 +869,7 @@ int main(int argc, char** argv)
   test_resource_monitor();
   test_noise_gate_simple_and_zero_clamp();
   test_noise_gate_multiband_flat_and_learn();
+  test_nam_block_multichannel_and_sequential();
 
   if (g_failures > 0)
   {
