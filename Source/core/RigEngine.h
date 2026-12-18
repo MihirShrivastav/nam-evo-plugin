@@ -107,6 +107,7 @@ private:
   std::optional<double> fallback_loudness_lufs_;
   ComputedCalibration computed_calib_{};
   SmoothedValue in_calib_gain_;
+  SmoothedValue in_calib_gain_r_;
   SmoothedValue out_norm_gain_;
   StereoOutputParams stereo_out_{};
   SmoothedValue st_gain_l_;

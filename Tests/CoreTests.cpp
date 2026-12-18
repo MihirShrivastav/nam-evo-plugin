@@ -823,15 +823,15 @@ void test_nam_block_multichannel_and_sequential()
         "Loaded 1->2 stereo Linear .nam model via namturbo v1.3.0");
 
   // 1. SignalGraph Mode B routes 1->2 NAM model in true stereo (distinct L and R).
-  SignalGraph g;
-  g.prepare(48000.0, 256);
-  g.slot(0, 0).enabled = true;
-  g.slot(0, 0).kind = BlockKind::Nam;
-  g.slot(0, 0).nam.set_model(m_stereo);
+  auto g = std::make_unique<SignalGraph>();
+  g->prepare(48000.0, 256);
+  g->slot(0, 0).enabled = true;
+  g->slot(0, 0).kind = BlockKind::Nam;
+  g->slot(0, 0).nam.set_model(m_stereo);
 
   std::vector<float> in(64, 0.0f), out_l(64, 0.0f), out_r(64, 0.0f);
   in[0] = 1.0f;
-  g.process(in.data(), in.data(), out_l.data(), out_r.data(), 64);
+  g->process(in.data(), in.data(), out_l.data(), out_r.data(), 64);
 
   check(std::abs(out_l[0] - 0.5f) < 1e-4f && std::abs(out_l[1]) < 1e-4f,
         "SignalGraph stereo NAM left output matches L impulse (+0.5 at t=0)");
@@ -844,19 +844,37 @@ void test_nam_block_multichannel_and_sequential()
         "Calibration::measure_model_loudness_lufs succeeds on 1->2 stereo model");
 
   // 3. RigEngine lock-free live clip capture records mono mix without allocating on audio thread.
-  RigEngine rig;
-  rig.prepare(48000.0, 256);
-  rig.start_clip_capture();
-  check(rig.is_clip_recording(), "RigEngine::start_clip_capture activates recording");
+  auto rig = std::make_unique<RigEngine>();
+  rig->prepare(48000.0, 256);
+  rig->start_clip_capture();
+  check(rig->is_clip_recording(), "RigEngine::start_clip_capture activates recording");
   std::vector<float> cl(256, 0.4f), cr(256, 0.2f), ol(256, 0.0f), or_(256, 0.0f);
   for (int b = 0; b < 4; ++b)
-    rig.process(cl.data(), cr.data(), ol.data(), or_.data(), 256);
+    rig->process(cl.data(), cr.data(), ol.data(), or_.data(), 256);
   double cap_sr = 0.0;
-  const auto captured = rig.stop_clip_capture(cap_sr);
-  check(!rig.is_clip_recording() && std::abs(cap_sr - 48000.0) < 1.0 && captured.size() == 1024u,
+  const auto captured = rig->stop_clip_capture(cap_sr);
+  check(!rig->is_clip_recording() && std::abs(cap_sr - 48000.0) < 1.0 && captured.size() == 1024u,
         "RigEngine::stop_clip_capture returns exact recorded sample count and rate");
   check(!captured.empty() && std::abs(captured[0] - 0.3f) < 1e-4f,
         "RigEngine clip capture records stereo-averaged mono input (0.5*(0.4+0.2)=0.3)");
+
+  // 4. Independent Stereo L/R input trim scaling when unlinked.
+  auto st_rig = std::make_unique<RigEngine>();
+  st_rig->prepare(48000.0, 256);
+  st_rig->graph().set_stereo_input(true);
+  st_rig->safety_limiter().set_enabled(false);
+  CalibrationParams cp{};
+  cp.input_calib_enabled = false;
+  cp.output_norm_enabled = false;
+  cp.input_trim_linked = false;
+  cp.manual_input_trim_db = 6.0206f;   // ~2.0x
+  cp.manual_input_trim_r_db = -6.0206f; // ~0.5x
+  st_rig->set_calibration_params(cp);
+  st_rig->reset(); // snap smoothed gains to target
+  std::vector<float> stl(256, 0.25f), str(256, 0.25f), stol(256, 0.0f), stor(256, 0.0f);
+  st_rig->process(stl.data(), str.data(), stol.data(), stor.data(), 256);
+  check(std::abs(stol[200] - 0.5f) < 1e-3f && std::abs(stor[200] - 0.125f) < 1e-3f,
+        "RigEngine applies independent L (+6 dB) and R (-6 dB) input trims when unlinked");
 }
 } // namespace
 
