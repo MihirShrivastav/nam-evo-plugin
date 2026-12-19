@@ -2,11 +2,23 @@
 
 Guitar and bass amp/cabinet modeling plugin (**VST3**, **LV2**, and **Standalone**) built on [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) (`v1.3.0`), an AVX2/FMA runtime for Neural Amp Modeler (NAM) A2, Linear, Sequential, and multichannel stereo models.
 
+![NAM Evo — Dual Stereo Split Signal Chain](docs/screenshots/hero_stereo_chain.png)
+
 ## Overview
 
-NAM Evo is the reference plugin built to exercise and showcase [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) in a real DAW and standalone guitar rig. It combines the `namturbo` A2 inference engine (A2-Full, A2-Lite, adaptive switching, live 2x/4x phase-interleaved oversampling, gapless model swaps, and idle silence fast-path) with a modular signal chain, zero-latency FFT impulse response convolution, DI-sidechain noise gating, automatic delay compensation, and loudness normalization.
+NAM Evo is the reference plugin built to exercise and showcase [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) in a real DAW and standalone guitar rig. It combines the `namturbo` A2 inference engine (A2-Full, A2-Lite, Linear, Sequential, native stereo/multichannel, adaptive switching, live 2x/4x phase-interleaved oversampling, gapless model swaps, and idle silence fast-path) with a modular signal chain, zero-latency FFT impulse response convolution, DI-sidechain noise gating, automatic delay compensation, and loudness normalization.
 
 The DSP engine (`Source/core/`) is pure C++20 with no JUCE dependency, linking only against `namturbo::namturbo`. The audio thread performs no allocation, deallocation, locking, or file I/O.
+
+## Screenshots
+
+| TONE3000 Cloud Browser & `Tone2Vec` Search by Audio | Local Files Browser |
+|---|---|
+| ![TONE3000 Cloud Browser](docs/screenshots/t3k_browser.png) | ![Local Files Browser](docs/screenshots/local_browser.png) |
+
+| True Stereo L/R Signal Chain & Output Mixer |
+|---|
+| ![True Stereo Output Mixer](docs/screenshots/stereo_mixer.png) |
 
 ## Download & Install
 

@@ -160,12 +160,19 @@ void NamEvoAudioProcessorEditor::set_snapshot_view(InspectorTarget target, int p
                                                    OverlayKind overlay, const juce::String& preset_title)
 {
   state_.selected_target = target;
-  state_.selected_path = std::clamp(path, 0, 1);
+  state_.selected_path = std::clamp(path, 0, core::SignalGraph::kMaxRows - 1);
   state_.selected_slot = std::clamp(slot, 0, core::SignalGraph::kMaxCols - 1);
-  state_.open_overlay = overlay;
+  if (overlay == OverlayKind::Tone3000)
+  {
+    open_t3k_browser();
+  }
+  else
+  {
+    state_.open_overlay = overlay;
+    refresh_state();
+  }
   if (preset_title.isNotEmpty())
     state_.preset_name = preset_title;
-  refresh_state();
 }
 
 void NamEvoAudioProcessorEditor::refresh_state()

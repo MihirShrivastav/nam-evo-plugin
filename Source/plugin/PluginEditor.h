@@ -41,6 +41,10 @@ public:
   void set_snapshot_view(ui::InspectorTarget target, int path, int slot, ui::OverlayKind overlay,
                          const juce::String& preset_title = {});
   void refresh_state();
+  [[nodiscard]] bool snapshot_t3k_loaded() const noexcept { return !state_.t3k_loading && !state_.t3k_tones.empty(); }
+  [[nodiscard]] int snapshot_t3k_thumb_count() const noexcept { return static_cast<int>(state_.t3k_thumbs.size()); }
+  [[nodiscard]] juce::String snapshot_t3k_status() const { return state_.t3k_status; }
+  void set_snapshot_preset_name(const juce::String& name) { state_.preset_name = name; }
 
   // Optional Standalone host callback for the Top Bar Audio Settings gear icon.
   void set_standalone_settings_callback(std::function<void()> cb)
