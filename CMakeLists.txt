@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(NAMEvo VERSION 0.2.6 LANGUAGES C CXX)
+project(NAMEvo VERSION 0.2.7 LANGUAGES C CXX)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
@@ -12,14 +12,15 @@ if(MSVC)
 endif()
 
 option(NAMEVO_WERROR "Treat warnings as errors in NAM Evo targets" OFF)
-option(NAMEVO_BUILD_PLUGIN "Build JUCE VST3 and Standalone plugin targets" ON)
+option(NAMEVO_BUILD_PLUGIN "Build JUCE VST3, CLAP, and Standalone plugin targets" ON)
+option(NAMEVO_BUILD_CLAP "Build CLAP plugin target via clap-juce-extensions" ON)
 option(NAMEVO_BUILD_TESTS "Build automated unit tests" ON)
 option(NAMEVO_BUILD_SNAPSHOT_TOOL "Build optional UI screenshot generator tool" OFF)
 
 include(FetchContent)
 
 # -------------------------------------------------------------------------------------------------
-# Dependency 1: namturbo (local sibling checkout if present, otherwise FetchContent pinned v1.3.0)
+# Dependency 1: namturbo (local sibling checkout if present, otherwise FetchContent pinned v1.4.0)
 # -------------------------------------------------------------------------------------------------
 set(NAMTURBO_DIR "" CACHE PATH "Optional path to a local nam-runtime-x86-turbo checkout")
 if(NOT NAMTURBO_DIR AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../nam-runtime-x86-turbo/CMakeLists.txt")
@@ -30,11 +31,11 @@ if(NAMTURBO_DIR)
   message(STATUS "NAM Evo: using local namturbo at ${NAMTURBO_DIR}")
   add_subdirectory("${NAMTURBO_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/namturbo-build" EXCLUDE_FROM_ALL)
 else()
-  message(STATUS "NAM Evo: fetching namturbo v1.3.0 via FetchContent")
+  message(STATUS "NAM Evo: fetching namturbo v1.4.0 via FetchContent")
   FetchContent_Declare(
     namturbo
     GIT_REPOSITORY https://github.com/MihirShrivastav/nam-runtime-x86-turbo.git
-    GIT_TAG v1.3.0
+    GIT_TAG v1.4.0
     GIT_SHALLOW TRUE
   )
   FetchContent_MakeAvailable(namturbo)
@@ -61,6 +62,22 @@ if(NAMEVO_BUILD_PLUGIN)
       GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(JUCE)
+  endif()
+
+  if(NAMEVO_BUILD_CLAP)
+    set(CLAP_JUCE_EXTENSIONS_DIR "" CACHE PATH "Optional path to a local clap-juce-extensions checkout")
+    if(CLAP_JUCE_EXTENSIONS_DIR)
+      message(STATUS "NAM Evo: using local clap-juce-extensions at ${CLAP_JUCE_EXTENSIONS_DIR}")
+      add_subdirectory("${CLAP_JUCE_EXTENSIONS_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/clap-juce-extensions-build" EXCLUDE_FROM_ALL)
+    else()
+      message(STATUS "NAM Evo: fetching clap-juce-extensions via FetchContent")
+      FetchContent_Declare(
+        clap-juce-extensions
+        GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
+        GIT_TAG main
+      )
+      FetchContent_MakeAvailable(clap-juce-extensions)
+    endif()
   endif()
 endif()
 
@@ -257,6 +274,14 @@ if(NAMEVO_BUILD_PLUGIN)
     juce::juce_gui_basics
     juce::juce_recommended_config_flags
   )
+
+  if(NAMEVO_BUILD_CLAP)
+    clap_juce_extensions_plugin(
+      TARGET NAMEvo
+      CLAP_ID "com.mihirshrivastava.namevo"
+      CLAP_FEATURES audio-effect guitar stereo
+    )
+  endif()
 
   if(NAMEVO_BUILD_TESTS)
     # Link directly against NAMEvo (SharedCode) so JUCE and plugin sources are compiled ONCE,

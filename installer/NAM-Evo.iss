@@ -3,7 +3,7 @@
 ;   iscc /DAppVersion=0.1.0 /DBuildDir=..\build installer\NAM-Evo.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.2.5"
+  #define AppVersion "0.2.7"
 #endif
 
 #ifndef BuildDir
@@ -38,13 +38,15 @@ UninstallDisplayName=NAM Evo
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Types]
-Name: "full"; Description: "Full installation (VST3 Plugin + Standalone App)"
+Name: "full"; Description: "Full installation (VST3 + CLAP + Standalone App)"
 Name: "vst3"; Description: "VST3 Plugin only"
+Name: "clap"; Description: "CLAP Plugin only"
 Name: "standalone"; Description: "Standalone App only"
 Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
 [Components]
 Name: "vst3"; Description: "NAM Evo VST3 Plugin (64-bit)"; Types: full vst3 custom
+Name: "clap"; Description: "NAM Evo CLAP Plugin (64-bit)"; Types: full clap custom
 Name: "standalone"; Description: "NAM Evo Standalone App (64-bit)"; Types: full standalone custom
 
 [Tasks]
@@ -53,6 +55,9 @@ Name: "desktopicon"; Description: "Create a Desktop shortcut for NAM Evo Standal
 [Files]
 ; VST3 bundle -> standard Windows Common Files\VST3 directory
 Source: "{#BuildDir}\NAMEvo_artefacts\Release\VST3\NAM Evo.vst3\*"; DestDir: "{commoncf64}\VST3\NAM Evo.vst3"; Components: vst3; Flags: ignoreversion recursesubdirs createallsubdirs
+
+; CLAP plugin -> standard Windows Common Files\CLAP directory
+Source: "{#BuildDir}\NAMEvo_artefacts\Release\CLAP\NAM Evo.clap"; DestDir: "{commoncf64}\CLAP"; Components: clap; Flags: ignoreversion
 
 ; Standalone executable -> Program Files\NAM Evo
 Source: "{#BuildDir}\NAMEvo_artefacts\Release\Standalone\NAM Evo.exe"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion

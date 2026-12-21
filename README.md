@@ -1,6 +1,6 @@
 # NAM Evo
 
-Guitar and bass amp/cabinet modeling plugin (**VST3**, **LV2**, and **Standalone**) built on [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) (`v1.3.0`), an AVX2/FMA runtime for Neural Amp Modeler (NAM) A2, Linear, Sequential, and multichannel stereo models.
+Guitar and bass amp/cabinet modeling plugin (**VST3**, **CLAP**, **LV2**, and **Standalone**) built on [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) (`v1.4.0`), an AVX2/FMA runtime for Neural Amp Modeler (NAM) A2, Linear, Sequential, and multichannel stereo models.
 
 ![NAM Evo — Dual Stereo Split Signal Chain](docs/screenshots/hero_stereo_chain.png)
 
@@ -27,14 +27,16 @@ Prebuilt **Windows x64** and **Linux x64** binaries are published on the [Releas
 ### Windows x64 *(statically linked against MSVC runtime — no VC++ Redistributable required)*
 | Package | Contents | Install |
 |---|---|---|
-| `NAM-Evo-vX.Y.Z-Windows-x64-Setup.exe` | VST3 + Standalone installer | Run the installer and select VST3, Standalone, or both. |
+| `NAM-Evo-vX.Y.Z-Windows-x64-Setup.exe` | VST3 + CLAP + Standalone installer | Run the installer and select VST3, CLAP, Standalone, or all three. |
 | `NAM-Evo-vX.Y.Z-Windows-x64-VST3.zip` | Portable `NAM Evo.vst3` | Unzip `NAM Evo.vst3` into `C:\Program Files\Common Files\VST3\` and rescan in your DAW. |
+| `NAM-Evo-vX.Y.Z-Windows-x64-CLAP.zip` | Portable `NAM Evo.clap` | Unzip `NAM Evo.clap` into `C:\Program Files\Common Files\CLAP\` and rescan in your DAW. |
 | `NAM-Evo-vX.Y.Z-Windows-x64-Standalone.zip` | Portable `NAM Evo.exe` | Unzip and run `NAM Evo.exe` directly (supports ASIO, WASAPI, DirectSound). |
 
 ### Linux x64 *(Ubuntu 22.04+ / Debian 12+ / Arch / Fedora — glibc 2.35+)*
 | Package | Contents | Install |
 |---|---|---|
 | `NAM-Evo-vX.Y.Z-Linux-x64-VST3.tar.gz` | Portable `NAM Evo.vst3` | Extract `NAM Evo.vst3` into `~/.vst3/` and rescan in your DAW. |
+| `NAM-Evo-vX.Y.Z-Linux-x64-CLAP.tar.gz` | Portable `NAM Evo.clap` | Extract `NAM Evo.clap` into `~/.clap/` and rescan in REAPER, Bitwig, or Carla. |
 | `NAM-Evo-vX.Y.Z-Linux-x64-LV2.tar.gz` | Portable `NAM Evo.lv2` | Extract `NAM Evo.lv2` into `~/.lv2/` and rescan in Ardour, Carla, or any LV2 host. |
 | `NAM-Evo-vX.Y.Z-Linux-x64-Standalone.tar.gz` | Portable `NAM Evo` | Extract and run `./NAM Evo` (supports PipeWire-JACK, JACK, and ALSA). |
 

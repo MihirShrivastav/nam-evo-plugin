@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build & Package Windows x64 (VST3 + Standalone + Setup)
+    name: Build & Package Windows x64 (VST3 + CLAP + Standalone + Setup)
     runs-on: windows-2022
     timeout-minutes: 35
 
@@ -50,7 +50,7 @@ jobs:
         run: |
           $tag = "${{ steps.ver.outputs.tag }}"
           $ver = "${{ steps.ver.outputs.version }}"
-          New-Item -ItemType Directory -Force -Path dist, stage_vst3, stage_standalone | Out-Null
+          New-Item -ItemType Directory -Force -Path dist, stage_vst3, stage_clap, stage_standalone | Out-Null
 
           $installNote = @"
           NAM Evo $tag (Windows x64)
@@ -60,6 +60,11 @@ jobs:
             Copy the "NAM Evo.vst3" folder into:
               C:\Program Files\Common Files\VST3\
             Then rescan plugins in your DAW.
+
+          CLAP Plugin:
+            Copy "NAM Evo.clap" into:
+              C:\Program Files\Common Files\CLAP\
+            Then rescan plugins in your DAW (REAPER, Bitwig, FL Studio, Studio One, etc.).
 
           Ableton Live HiDPI Tip:
             Right-click "NAM Evo" in Ableton's plugin browser and uncheck
@@ -79,7 +84,12 @@ jobs:
           Set-Content -Path "stage_vst3\INSTALL.txt" -Value $installNote -Encoding UTF8
           Compress-Archive -Path "stage_vst3\*" -DestinationPath "dist\NAM-Evo-$tag-Windows-x64-VST3.zip" -Force
 
-          # 2. Portable Standalone zip
+          # 2. Portable CLAP zip
+          Copy-Item -Force "build\NAMEvo_artefacts\Release\CLAP\NAM Evo.clap" "stage_clap\NAM Evo.clap"
+          Set-Content -Path "stage_clap\INSTALL.txt" -Value $installNote -Encoding UTF8
+          Compress-Archive -Path "stage_clap\*" -DestinationPath "dist\NAM-Evo-$tag-Windows-x64-CLAP.zip" -Force
+
+          # 3. Portable Standalone zip
           Copy-Item -Force "build\NAMEvo_artefacts\Release\Standalone\NAM Evo.exe" "stage_standalone\NAM Evo.exe"
           Set-Content -Path "stage_standalone\INSTALL.txt" -Value $installNote -Encoding UTF8
           Compress-Archive -Path "stage_standalone\*" -DestinationPath "dist\NAM-Evo-$tag-Windows-x64-Standalone.zip" -Force
@@ -107,7 +117,7 @@ jobs:
             dist/*.zip
 
   build-linux:
-    name: Build & Package Linux x64 (VST3 + LV2 + Standalone)
+    name: Build & Package Linux x64 (VST3 + CLAP + LV2 + Standalone)
     runs-on: ubuntu-22.04
     timeout-minutes: 35
 
@@ -169,7 +179,7 @@ jobs:
       - name: Package Linux Archives
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
-          mkdir -p dist stage_vst3 stage_lv2 stage_standalone
+          mkdir -p dist stage_vst3 stage_clap stage_lv2 stage_standalone
 
           sed 's/^          //' > INSTALL.txt <<EOF
           NAM Evo ${TAG} (Linux x64)
@@ -179,6 +189,11 @@ jobs:
             Copy "NAM Evo.vst3" into:
               ~/.vst3/
             Then rescan plugins in your DAW (REAPER, Bitwig, Ardour, Carla, Waveform, etc.).
+
+          CLAP Plugin:
+            Copy "NAM Evo.clap" into:
+              ~/.clap/
+            Then rescan plugins in REAPER, Bitwig, Carla, or any CLAP host.
 
           LV2 Plugin:
             Copy "NAM Evo.lv2" into:
@@ -201,7 +216,12 @@ jobs:
           cp INSTALL.txt stage_vst3/INSTALL.txt
           tar -czf "dist/NAM-Evo-${TAG}-Linux-x64-VST3.tar.gz" -C stage_vst3 .
 
-          # 2. LV2 tar.gz
+          # 2. CLAP tar.gz
+          cp "build/NAMEvo_artefacts/Release/CLAP/NAM Evo.clap" "stage_clap/NAM Evo.clap"
+          cp INSTALL.txt stage_clap/INSTALL.txt
+          tar -czf "dist/NAM-Evo-${TAG}-Linux-x64-CLAP.tar.gz" -C stage_clap .
+
+          # 3. LV2 tar.gz
           cp -r "build/NAMEvo_artefacts/Release/LV2/NAM Evo.lv2" "stage_lv2/NAM Evo.lv2"
           cp INSTALL.txt stage_lv2/INSTALL.txt
           tar -czf "dist/NAM-Evo-${TAG}-Linux-x64-LV2.tar.gz" -C stage_lv2 .
@@ -269,14 +289,16 @@ jobs:
           ## Downloads
 
           ### Windows x64
-          - **Installer (recommended):** \`NAM-Evo-${TAG}-Windows-x64-Setup.exe\` — installs the VST3 plugin into \`C:\Program Files\Common Files\VST3\\\` and/or the Standalone app into Program Files.
+          - **Installer (recommended):** \`NAM-Evo-${TAG}-Windows-x64-Setup.exe\` — installs the VST3 plugin, CLAP plugin, and/or Standalone app.
           - **Portable VST3:** \`NAM-Evo-${TAG}-Windows-x64-VST3.zip\` — unzip \`NAM Evo.vst3\` into \`C:\Program Files\Common Files\VST3\\\`.
+          - **Portable CLAP:** \`NAM-Evo-${TAG}-Windows-x64-CLAP.zip\` — unzip \`NAM Evo.clap\` into \`C:\Program Files\Common Files\CLAP\\\`.
           - **Portable Standalone:** \`NAM-Evo-${TAG}-Windows-x64-Standalone.zip\` — unzip and run \`NAM Evo.exe\` directly.
 
           > **Ableton Live HiDPI Tip (Windows):** Right-click **NAM Evo** in Ableton's plugin browser and uncheck **Auto-Scale Plugin Window** for crisp native laptop DPI scaling.
 
           ### Linux x64 (Ubuntu 22.04+ / Debian 12+ / Arch / Fedora)
           - **VST3:** \`NAM-Evo-${TAG}-Linux-x64-VST3.tar.gz\` — extract \`NAM Evo.vst3\` into \`~/.vst3/\`.
+          - **CLAP:** \`NAM-Evo-${TAG}-Linux-x64-CLAP.tar.gz\` — extract \`NAM Evo.clap\` into \`~/.clap/\`.
           - **LV2:** \`NAM-Evo-${TAG}-Linux-x64-LV2.tar.gz\` — extract \`NAM Evo.lv2\` into \`~/.lv2/\`.
           - **Standalone:** \`NAM-Evo-${TAG}-Linux-x64-Standalone.tar.gz\` — extract and run \`./NAM Evo\` (supports PipeWire-JACK, JACK, and ALSA).
 
