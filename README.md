@@ -1,10 +1,10 @@
 # NAM Evo
 
-Ultra-efficient guitar and bass amp/cabinet modeling plugin (**VST3**, **CLAP**, **LV2**, and **Standalone**) built on [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) (`v1.4.0`). Using a hand-tuned AVX2/FMA runtime, NAM Evo uses **3x–6x less CPU** than standard NAM Core-based plugins running equivalent **A2**, **Linear (IR/Reverb)**, **Sequential**, and **multichannel stereo** models — leaving enough headroom to run **2x–4x oversampling** for less CPU than standard NAM Core at 1x.
+Ultra-efficient guitar and bass amp/cabinet modeling plugin (**VST3**, **CLAP**, **LV2**, and **Standalone**) built on [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) (`v1.4.0`). Using a hand-tuned AVX2/FMA runtime, NAM Evo uses **3x–6x less CPU** than standard NAM Core-based plugins running equivalent **A2**, **Linear (IR/Reverb)**, **Sequential**, and **multichannel stereo** models — leaving enough headroom to run **2x–4x oversampling** for less CPU than standard NAM Core at 1x!
 
 ![NAM Evo — Dual Stereo Split Signal Chain](docs/screenshots/hero_stereo_chain.png)
 
-## Why NAM Evo?
+## Overview
 
 - **3x–6x Lower CPU Usage (`namturbo v1.4.0`):** Runs NAM A2-Full at **~0.8%–1.7% single-core CPU** and A2-Lite at **~0.2%–0.3%**, with Linear FFT IRs/reverbs up to **10x faster** and stereo A2-Lite up to **21x faster** than NAM Core. Zero audio-thread allocations, locks, or file I/O.
 - **Modular Mono & True Stereo Signal Chain:** Build multi-split parallel rigs or independent L/R stereo chains with built-in **NAM**, **IR**, and **DI-sidechain Gate** blocks, automatic sample-accurate PDC, and 1-click **Auto Phase Align**.
@@ -15,7 +15,7 @@ Ultra-efficient guitar and bass amp/cabinet modeling plugin (**VST3**, **CLAP**,
 
 Prebuilt **Windows x64** and **Linux x64** binaries are published on the [Releases](https://github.com/MihirShrivastav/nam-evo-plugin/releases/latest) page:
 
-### Windows x64 *(statically linked — no VC++ Redistributable required)*
+### Windows x64 
 | Package | Contents | Install |
 |---|---|---|
 | `NAM-Evo-vX.Y.Z-Windows-x64-Setup.exe` | VST3 + CLAP + Standalone installer | Run the installer and pick VST3, CLAP, Standalone, or all three. |
