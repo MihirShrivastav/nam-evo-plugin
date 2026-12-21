@@ -7,12 +7,12 @@ namespace namevo::core
 struct Version
 {
   int major = 0;
-  int minor = 2;
-  int patch = 7;
+  int minor = 3;
+  int patch = 0;
 };
 
-inline constexpr Version kVersion = {0, 2, 7};
-inline constexpr const char* kVersionString = "0.2.7";
+inline constexpr Version kVersion = {0, 3, 0};
+inline constexpr const char* kVersionString = "0.3.0";
 
 inline const char* runtime_version_string() noexcept
 {
