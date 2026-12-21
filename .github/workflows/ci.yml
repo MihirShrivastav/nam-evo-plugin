@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   windows-msvc:
-    name: Windows, MSVC (Core + VST3 + Standalone)
+    name: Windows, MSVC (Core + VST3 + CLAP + Standalone)
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -40,7 +40,7 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure
 
   linux-gcc:
-    name: Linux, GCC (Core + VST3 + LV2 + Standalone)
+    name: Linux, GCC (Core + VST3 + CLAP + LV2 + Standalone)
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:

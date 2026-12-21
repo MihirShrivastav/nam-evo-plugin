@@ -2,6 +2,20 @@
 
 All notable changes to **NAM Evo** are documented in this file.
 
+## [0.2.7] - 2026-12-21
+
+### Added
+- **Native CLAP Plugin Support (`NAM Evo.clap`) on Windows & Linux:**
+  - Built via `clap-juce-extensions` (CLAP 1.2.10) alongside VST3, LV2 (Linux), and Standalone with full parameter automation, MIDI Learn, and HiDPI UI support.
+  - Added CLAP plugin component to the Windows x64 Installer (`C:\Program Files\Common Files\CLAP\`) and dedicated portable CLAP release archives for Windows and Linux (`~/.clap/`).
+
+### Performance
+- **Upgraded to [`namturbo v1.4.0`](https://github.com/MihirShrivastav/nam-runtime-x86-turbo/releases/tag/v1.4.0):**
+  - **A2-Full:** All-in-register AVX2 accumulators (`T = 6`), fused activation/mixin epilogue, and direct ring-to-ring residual update — **3.2x–4.7x faster** than `NAM Core v0.7.0` (`-71%` to `-79%` CPU) and up to **15.5% faster** than `namturbo v1.3.0`.
+  - **A2-Lite:** Direct ring-to-ring residual update, hoisted `1x1` broadcasts, and fused stereo head — **7.0x–8.4x faster** than `NAM Core v0.7.0` (`-86%` to `-88%` CPU, up to **675x realtime** on Intel Core Ultra 5 245K) and **18%–26% faster** than `namturbo v1.3.0`.
+  - **Linear IR & 1s Reverb:** 256-point AVX2 Radix-4 Real-to-Complex RFFT, shared multichannel input FFT, and tiled Direct FIR — **6.7x–10.9x faster** than `NAM Core v0.7.0` (`-85%` to `-91%` CPU) and **1.6x–3.0x faster** than `namturbo v1.3.0`.
+  - **Oversampling & 96/192 kHz Resampling:** Tiled AVX2 half-band oversampling and specialized `1:2` / `2:1` polyphase kernels — A2-Full at **2x OS** and A2-Lite at **4x OS** both run faster than `NAM Core v0.7.0` at **1x**.
+
 ## [0.2.6] - 2026-12-18
 
 ### Added
