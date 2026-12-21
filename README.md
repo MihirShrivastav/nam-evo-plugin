@@ -1,14 +1,37 @@
 # NAM Evo
 
-Guitar and bass amp/cabinet modeling plugin (**VST3**, **CLAP**, **LV2**, and **Standalone**) built on [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) (`v1.4.0`), an AVX2/FMA runtime for Neural Amp Modeler (NAM) A2, Linear, Sequential, and multichannel stereo models.
+Ultra-efficient guitar and bass amp/cabinet modeling plugin (**VST3**, **CLAP**, **LV2**, and **Standalone**) built on [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) (`v1.4.0`). Using a hand-tuned AVX2/FMA runtime, NAM Evo uses **3x–6x less CPU** than standard NAM Core-based plugins running equivalent **A2**, **Linear (IR/Reverb)**, **Sequential**, and **multichannel stereo** models — leaving enough headroom to run **2x–4x oversampling** for less CPU than standard NAM Core at 1x.
 
 ![NAM Evo — Dual Stereo Split Signal Chain](docs/screenshots/hero_stereo_chain.png)
 
-## Overview
+## Why NAM Evo?
 
-NAM Evo is the reference plugin built to exercise and showcase [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) in a real DAW and standalone guitar rig. It combines the `namturbo` A2 inference engine (A2-Full, A2-Lite, Linear, Sequential, native stereo/multichannel, adaptive switching, live 2x/4x phase-interleaved oversampling, gapless model swaps, and idle silence fast-path) with a modular signal chain, zero-latency FFT impulse response convolution, DI-sidechain noise gating, automatic delay compensation, and loudness normalization.
+- **3x–6x Lower CPU Usage (`namturbo v1.4.0`):** Runs NAM A2-Full at **~0.8%–1.7% single-core CPU** and A2-Lite at **~0.2%–0.3%**, with Linear FFT IRs/reverbs up to **10x faster** and stereo A2-Lite up to **21x faster** than NAM Core. Zero audio-thread allocations, locks, or file I/O.
+- **Modular Mono & True Stereo Signal Chain:** Build multi-split parallel rigs or independent L/R stereo chains with built-in **NAM**, **IR**, and **DI-sidechain Gate** blocks, automatic sample-accurate PDC, and 1-click **Auto Phase Align**.
+- **Built-In TONE3000 Cloud & `Tone2Vec` Audio Search:** Browse, audition, and load captures directly inside the plugin — or upload a `.wav` / record a live riff to find sonically matching tones with **`XX% Match`** scores.
+- **Stage & DAW Ready:** Global **MIDI Learn** for footswitch control (blocks, knobs, presets, A/B, tuner), gapless cross-faded model swaps, live **1x / 2x / 4x** oversampling, and a chromatic tuner.
 
-The DSP engine (`Source/core/`) is pure C++20 with no JUCE dependency, linking only against `namturbo::namturbo`. The audio thread performs no allocation, deallocation, locking, or file I/O.
+## Download & Install
+
+Prebuilt **Windows x64** and **Linux x64** binaries are published on the [Releases](https://github.com/MihirShrivastav/nam-evo-plugin/releases/latest) page:
+
+### Windows x64 *(statically linked — no VC++ Redistributable required)*
+| Package | Contents | Install |
+|---|---|---|
+| `NAM-Evo-vX.Y.Z-Windows-x64-Setup.exe` | VST3 + CLAP + Standalone installer | Run the installer and pick VST3, CLAP, Standalone, or all three. |
+| `NAM-Evo-vX.Y.Z-Windows-x64-VST3.zip` | Portable `NAM Evo.vst3` | Unzip into `C:\Program Files\Common Files\VST3\` and rescan. |
+| `NAM-Evo-vX.Y.Z-Windows-x64-CLAP.zip` | Portable `NAM Evo.clap` | Unzip into `C:\Program Files\Common Files\CLAP\` and rescan. |
+| `NAM-Evo-vX.Y.Z-Windows-x64-Standalone.zip` | Portable `NAM Evo.exe` | Unzip and run directly (supports ASIO, WASAPI, DirectSound). |
+
+### Linux x64 *(Ubuntu 22.04+ / Debian 12+ / Arch / Fedora — glibc 2.35+)*
+| Package | Contents | Install |
+|---|---|---|
+| `NAM-Evo-vX.Y.Z-Linux-x64-VST3.tar.gz` | Portable `NAM Evo.vst3` | Extract into `~/.vst3/` and rescan. |
+| `NAM-Evo-vX.Y.Z-Linux-x64-CLAP.tar.gz` | Portable `NAM Evo.clap` | Extract into `~/.clap/` and rescan in REAPER, Bitwig, or Carla. |
+| `NAM-Evo-vX.Y.Z-Linux-x64-LV2.tar.gz` | Portable `NAM Evo.lv2` | Extract into `~/.lv2/` and rescan in Ardour, Carla, or any LV2 host. |
+| `NAM-Evo-vX.Y.Z-Linux-x64-Standalone.tar.gz` | Portable `NAM Evo` | Extract and run `./NAM Evo` (supports PipeWire-JACK, JACK, ALSA). |
+
+> **Ableton Live HiDPI tip (Windows):** Right-click **NAM Evo** in Ableton's plugin browser, uncheck **Auto-Scale Plugin Window**, and reopen the window for sharp native HiDPI vector rendering.
 
 ## Screenshots
 
@@ -20,55 +43,17 @@ The DSP engine (`Source/core/`) is pure C++20 with no JUCE dependency, linking o
 |---|
 | ![True Stereo Output Mixer](docs/screenshots/stereo_mixer.png) |
 
-## Download & Install
-
-Prebuilt **Windows x64** and **Linux x64** binaries are published on the [Releases](https://github.com/MihirShrivastav/nam-evo-plugin/releases/latest) page:
-
-### Windows x64 *(statically linked against MSVC runtime — no VC++ Redistributable required)*
-| Package | Contents | Install |
-|---|---|---|
-| `NAM-Evo-vX.Y.Z-Windows-x64-Setup.exe` | VST3 + CLAP + Standalone installer | Run the installer and select VST3, CLAP, Standalone, or all three. |
-| `NAM-Evo-vX.Y.Z-Windows-x64-VST3.zip` | Portable `NAM Evo.vst3` | Unzip `NAM Evo.vst3` into `C:\Program Files\Common Files\VST3\` and rescan in your DAW. |
-| `NAM-Evo-vX.Y.Z-Windows-x64-CLAP.zip` | Portable `NAM Evo.clap` | Unzip `NAM Evo.clap` into `C:\Program Files\Common Files\CLAP\` and rescan in your DAW. |
-| `NAM-Evo-vX.Y.Z-Windows-x64-Standalone.zip` | Portable `NAM Evo.exe` | Unzip and run `NAM Evo.exe` directly (supports ASIO, WASAPI, DirectSound). |
-
-### Linux x64 *(Ubuntu 22.04+ / Debian 12+ / Arch / Fedora — glibc 2.35+)*
-| Package | Contents | Install |
-|---|---|---|
-| `NAM-Evo-vX.Y.Z-Linux-x64-VST3.tar.gz` | Portable `NAM Evo.vst3` | Extract `NAM Evo.vst3` into `~/.vst3/` and rescan in your DAW. |
-| `NAM-Evo-vX.Y.Z-Linux-x64-CLAP.tar.gz` | Portable `NAM Evo.clap` | Extract `NAM Evo.clap` into `~/.clap/` and rescan in REAPER, Bitwig, or Carla. |
-| `NAM-Evo-vX.Y.Z-Linux-x64-LV2.tar.gz` | Portable `NAM Evo.lv2` | Extract `NAM Evo.lv2` into `~/.lv2/` and rescan in Ardour, Carla, or any LV2 host. |
-| `NAM-Evo-vX.Y.Z-Linux-x64-Standalone.tar.gz` | Portable `NAM Evo` | Extract and run `./NAM Evo` (supports PipeWire-JACK, JACK, and ALSA). |
-
-> **Ableton Live HiDPI note (Windows):** Ableton enables *Auto-Scale Plugin Window* by default on newly scanned VST3 plugins, which stretches the UI with bitmap scaling on 125%–150% laptop displays. Right-click **NAM Evo** in Ableton's plugin browser, uncheck **Auto-Scale Plugin Window**, and reopen the plugin window for native HiDPI vector rendering.
-
 ## Features
 
-- **TONE3000 Cloud Integration & `Tone2Vec` Search by Audio.** Built-in visual browser powered by the TONE3000 API v1 with 1-click OAuth 2.0 + PKCE sign-in, cached thumbnails, multi-page search, **Trending / Top (Most Downloaded) / Latest / Favorites** sorting, gear-type filtering, hover **Favorite** & **Pack Info** (with creator descriptions), and `< >` stepping through captures inside multi-capture packs. Includes **Tone2Vec** audio similarity search: upload any `.wav` (**Match WAV**), record up to 10 seconds directly from your live input (**Rec Clip**), or click **Find Similar** on any tone card to discover sonically matching captures ranked with **`XX% Match`** badges.
-- **Unified Full-Canvas Browser (`Local Files` ↔ `TONE3000`).** Every NAM and IR block features a tactile **Active Model Card** displaying source (`Local` / `TONE3000`), gear type icon, capture name, pack title, and `@creator`. Clicking the card opens a block-scoped full-canvas browser with a 2-pane **Local Files** folder tree on the left and live search + file list on the right, plus a 1-click header toggle to **TONE3000**.
-- **NAM Block (`namturbo` v1.3.0).** Loads NAM **A2-Full**, **A2-Lite** (plain or slimmable), **Linear** (AVX2 FIR + zero-latency partitioned FFT), **Sequential** composite chains, and native **1->2 / 2->2 stereo** models asynchronously on a background worker thread with gapless cross-faded swaps. Supports live **1x / 2x / 4x** phase-interleaved oversampling, **Full / Lite / Auto** quality modes, pre-amp Tight HPF, a 3-band EQ (Post default, toggleable to Pre), and click-free per-block **Mute** on the Level card.
-- **IR Block.** Zero-latency partitioned FFT cabinet impulse response convolver (`.wav`), with High-Pass and Low-Pass filters, Polarity Invert (`Ø`), `0–5 ms` micro-delay, Wet/Dry Mix, Level, and click-free per-block **Mute**.
-- **Gate Block.** Placeable anywhere in the chain with **DI Key** sidechaining (keys off the clean pre-amp DI even when placed post-amp). Includes a 2-knob **Simple** mode (`Threshold`, `Release`, `Tight | Natural` feel) that clamps closed output to exact `+0.0f` to engage `namturbo`'s idle silence fast-path, plus a 4-band phase-compensated LR4 **Multiband** denoiser with **Learn Noise Floor**.
-- **Modular Signal Chain & Stereo Output Mixer.**
-  - **Mono Multi-Split:** Up to 3 sequential non-overlapping parallel splits (Y-Split or LR4 Crossover) across a 6-column chain, with draggable `S` / `M` junction handles.
-  - **True 4-Row Stereo:** Independent Left and Right signal chains, each supporting its own parallel split branch, dedicated **Stereo Input Trim** (`In Trim L` / `In Trim R` with a **`Link`** toggle), and a **Stereo Output Mixer** (`Level L` / `Level R` with `M` / `S`, 1-click 400 ms RMS **`Match L/R`** auto-leveling, **`Copy L -> R`**, Mid/Side **`Width`** `0%–150%`, and **`Inv R`** polarity invert).
-  - **Automatic PDC & Phase Alignment:** Every parallel branch and stereo lane is sample-accurately delay-compensated for oversampling and block latency. Includes a live Phase Correlation Meter and one-click **Auto Phase Align** (sub-millisecond cross-correlation + polarity detection).
-- **Calibration, Dual-Mode Metering & Safety.** Interface input calibration (`dBu`), switchable **`LUFS | dB`** metering (BS.1770-4 Momentary / Short-Term / Integrated LUFS or Peak L / Peak R / RMS dBFS), smooth **Green → Yellow → Orange → Red** gradient level bars, optional **Auto LUFS** normalization, adjustable **Safety Limiter** ceiling (`-12.0` to `0.0 dB`), **Input Mute**, synced **Master Output Mute**, chromatic YIN **Tuner**, and instant **A / B** rig comparison.
-- **Presets & Real-Time Resource Monitor.** Folder-backed `.namevo` JSON Preset Browser (`%APPDATA%\NAM Evo\Presets\`) with portable relative asset paths, inline **Save As**, **`+ Folder`**, **Import**, and 4 starting templates — plus a live Resource Monitor showing audio CPU load (p50 / p99), block execution time vs. deadline budget, total PDC latency, XRuns, and `namturbo` idle gate fast-path status.
+- **NAM Block (`namturbo v1.4.0`):** Loads **A2-Full**, **A2-Lite** (plain or slimmable), **Linear** (AVX2 FIR / zero-latency partitioned FFT), **Sequential** chains, and native **1->2 / 2->2 stereo** models on a background thread with gapless cross-faded swaps. Includes live **1x / 2x / 4x** oversampling, **Full / Lite / Auto** quality switching, Tight HPF, Pre/Post 3-band EQ, and per-block Mute.
+- **IR Block:** Zero-latency partitioned FFT cabinet IR loader (`.wav`) with HPF/LPF, Polarity Invert (`Ø`), `0–5 ms` micro-delay, Wet/Dry Mix, Level, and Mute.
+- **Gate Block:** Placeable anywhere with **DI Key** sidechaining. **Simple** mode engages `namturbo`'s exact-zero idle silence fast-path when closed; **Multiband** mode offers a 4-band phase-compensated LR4 denoiser with **Learn Noise Floor**.
+- **Modular Splits & Stereo Mixer:** Up to 3 parallel splits (Y-Split or LR4 Crossover) in Mono, or independent 4-row **True Stereo** chains with linked/independent **In Trim L/R**, **Match L/R** auto-leveling, **Copy L -> R**, Mid/Side **Width** (`0%–150%`), **Inv R**, live Phase Correlation Meter, and 1-click **Auto Phase Align**.
+- **TONE3000 & Local Browser:** Unified full-canvas browser with OAuth 2.0 + PKCE sign-in, **Trending / Top / Latest / Favorites** sorting, gear filters, pack stepping, and **Tone2Vec** (`Match WAV`, `Rec Clip`, `Find Similar`).
+- **MIDI Learn & Knob QoL:** Right-click any block, knob, or top-bar action to bind MIDI CC / Note / Program Change (`Toggle`, `Momentary`, `Knob`, or `PC -> Presets`). Knobs support `Shift` fine-drag, hover scroll wheel, and click-to-type values.
+- **Calibration, Metering, Presets & Telemetry:** Interface `dBu` input calibration, switchable **LUFS / dBFS** metering, **Auto LUFS**, Safety Limiter, chromatic **Tuner**, **A / B** compare, folder-backed `.namevo` presets, and a live CPU/deadline/XRun Resource Monitor.
 
-## Architecture
-
-| Directory | Role |
-|---|---|
-| `Source/core/` | Pure C++20, JUCE-free DSP engine (`SignalGraph`, `NamBlock`, `IrConvolver`, `IrBlock`, `NoiseGate`, `PhaseAligner`, `Calibration`, `Metering`, `SafetyLimiter`, `Tuner`, `ResourceMonitor`, `RigEngine`). Links only against `namturbo::namturbo`. |
-| `Source/plugin/` | JUCE 9 `AudioProcessor` wrapper, APVTS parameter layout, background `WorkerThread`, `AssetLibrary`, versioned JSON `PresetManager`, and `PluginEditor`. |
-| `Source/ui/` | Direct-drawn borderless vector UI (`Layout`, `Palette`, `Painter`, `KnobLogic`) using embedded SIL OFL **Chakra Petch** fonts. |
-| `Tests/` | Standalone unit tests (`nam_evo_core_tests`, `nam_evo_ui_tests`, `nam_evo_plugin_smoke`) and headless PNG snapshot renderer (`nam_evo_ui_snapshot`). |
-| `installer/` | Inno Setup 6 script (`NAM-Evo.iss`) used by CI to build the Windows x64 installer. |
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full technical design.
-
-## Building from source
+## Building from Source
 
 ```powershell
 cmake -S . -B build -DNAMEVO_WERROR=ON
@@ -76,32 +61,36 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-By default, CMake checks for sibling `../nam-runtime-x86-turbo` and `../VST Plugins/JUCE` checkouts and falls back to `FetchContent` (`namturbo v1.3.0`, `JUCE 9.0.4`) when they are not present. Override with `-DNAMTURBO_DIR=...` or `-DJUCE_DIR=...`.
+CMake automatically checks for local sibling checkouts (`../nam-runtime-x86-turbo`, `../VST Plugins/JUCE`) and otherwise fetches `namturbo v1.4.0`, `JUCE 9.0.4`, and `clap-juce-extensions` via `FetchContent`. Override with `-DNAMTURBO_DIR=...`, `-DJUCE_DIR=...`, or `-DCLAP_JUCE_EXTENSIONS_DIR=...`.
 
 Build outputs (Release):
-- VST3: `build/NAMEvo_artefacts/Release/VST3/NAM Evo.vst3`
-- Standalone: `build/NAMEvo_artefacts/Release/Standalone/NAM Evo.exe`
+- **VST3:** `build/NAMEvo_artefacts/Release/VST3/NAM Evo.vst3`
+- **CLAP:** `build/NAMEvo_artefacts/Release/CLAP/NAM Evo.clap`
+- **Standalone:** `build/NAMEvo_artefacts/Release/Standalone/NAM Evo.exe` *(or `NAM Evo` on Linux)*
+- **LV2 (Linux):** `build/NAMEvo_artefacts/Release/LV2/NAM Evo.lv2`
 
-## Requirements
+## Architecture
 
-| | |
+| Directory | Role |
 |---|---|
-| Processor | x86-64 with AVX2 and FMA (Intel Haswell or newer, AMD Excavator / Zen or newer) |
-| Operating system | Windows 10 / 11 (64-bit) for VST3 and Standalone; Linux (GCC 13+) for core engine and unit tests |
-| Compiler | C++20: MSVC (Visual Studio 2022) or GCC 13+ |
-| Build system | CMake 3.22 or newer |
-| Models | NAM A2 models (A2-Full, A2-Lite, plain or slimmable), Linear FIR/FFT models, Sequential composite models, and native multichannel (stereo) models. Legacy A1 / WaveNet / LSTM models are not supported. |
+| `Source/core/` | Pure C++20, JUCE-free DSP engine (`SignalGraph`, `NamBlock`, `IrConvolver`, `NoiseGate`, `PhaseAligner`, `RigEngine`, etc.). Links only against `namturbo::namturbo`. |
+| `Source/plugin/` | JUCE 9 `AudioProcessor`, APVTS parameters, `WorkerThread`, `AssetLibrary`, `T3kClient`, `MidiMapper`, `PresetManager`, and `PluginEditor`. |
+| `Source/ui/` | Direct-drawn borderless vector UI (`Layout`, `Palette`, `Painter`, `KnobLogic`) with embedded **Chakra Petch** fonts. |
+| `Tests/` | Unit tests (`nam_evo_core_tests`, `nam_evo_ui_tests`, `nam_evo_plugin_smoke`) and headless PNG snapshot tool (`nam_evo_ui_snapshot`). |
+| `installer/` | Inno Setup 6 script (`NAM-Evo.iss`) for the Windows x64 installer. |
 
-## Limitations
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full technical design.
 
-- **A2, Linear, and Sequential models.** Inherits `namturbo`'s focus on modern NAM A2, Linear, and Sequential architectures; legacy A1 / WaveNet / LSTM captures are not supported.
-- **x86-64 AVX2 + FMA only.** ARM and older non-AVX2 x86 CPUs are not supported.
-- **Windows and Linux release binaries.** macOS bundles are not yet packaged in Releases.
-- **Shared merge controls across multiple splits.** Simultaneous split segments currently share one `MergeParams` set; individual per-split merge/phase controls are planned for a future release.
+## Requirements & Limitations
+
+- **CPU:** x86-64 with **AVX2 and FMA** (Intel Haswell+ / AMD Excavator or Zen+). ARM and non-AVX2 CPUs are not supported.
+- **OS:** Windows 10/11 (64-bit) or Linux x64 (glibc 2.35+). macOS builds are not yet packaged in Releases.
+- **Models:** Supports NAM **A2** (Full/Lite, plain or slimmable), **Linear**, **Sequential**, and **multichannel stereo** models. Legacy A1 / WaveNet / LSTM captures are not supported.
+- **Shared merge controls:** Simultaneous parallel splits currently share one `MergeParams` set; per-split merge controls are planned.
 
 ## Acknowledgements
 
-NAM Evo is powered by [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) and implements playback for the open `.nam` model format created by Steven Atkinson and the [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler) community. Built with [JUCE](https://juce.com/) and the SIL OFL **Chakra Petch** typeface.
+Powered by [namturbo](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) and built for the open `.nam` format created by Steven Atkinson and the [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler) community. Built with [JUCE](https://juce.com/), [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions), and the SIL OFL **Chakra Petch** typeface.
 
 ## License
 
