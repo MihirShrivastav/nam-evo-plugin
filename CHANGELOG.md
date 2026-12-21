@@ -2,7 +2,7 @@
 
 All notable changes to **NAM Evo** are documented in this file.
 
-## [0.2.7] - 2026-12-21
+## [0.3.0] - 2026-12-21
 
 ### Added
 - **Native CLAP Plugin Support (`NAM Evo.clap`) on Windows & Linux:**
