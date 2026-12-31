@@ -23,7 +23,10 @@ Prebuilt **macOS Apple Silicon (ARM64)**, **Windows (x64 & ARM64)**, and **Linux
 | `NAM-Evo-vX.Y.Z-macOS-arm64-CLAP.zip` | `NAM Evo.clap` | Copy into `~/Library/Audio/Plug-Ins/CLAP/` and rescan. |
 | `NAM-Evo-vX.Y.Z-macOS-arm64-Standalone.zip` | `NAM Evo.app` | Copy into `/Applications/` and launch. |
 
-> **macOS Gatekeeper tip:** Because community builds are ad-hoc signed, run `xattr -cr <path-to-bundle>` once in Terminal if macOS blocks the plugin or app on first launch.
+> **macOS Tips (unsigned open-source build):**
+> - **Gatekeeper / macOS 15 Sequoia:** Community builds are ad-hoc signed. If macOS blocks a bundle on first launch, clear quarantine once in Terminal with `xattr -cr <path-to-bundle>` (for `NAM Evo.app`, you can also use **System Settings -> Privacy & Security -> Open Anyway**).
+> - **AU / Logic Pro Cache:** If Logic Pro or GarageBand does not immediately detect a newly installed or updated `NAM Evo.component`, run `killall -9 AudioComponentRegistrar` in Terminal (no reboot needed).
+> - **Audio Input Permission:** On first launch of `NAM Evo.app`, allow Microphone access when prompted (macOS groups all audio interfaces under Microphone in Privacy & Security).
 
 ### Windows x64 & ARM64
 | Package | Contents | Install |

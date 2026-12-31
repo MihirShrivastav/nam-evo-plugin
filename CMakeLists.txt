@@ -212,7 +212,7 @@ if(NAMEVO_BUILD_PLUGIN)
     COMPANY_NAME "Mihir Shrivastava"
     BUNDLE_ID "com.mihirshrivastava.namevo"
     LV2URI "https://github.com/MihirShrivastav/nam-evo-plugin"
-    AU_MAIN_TYPE kAudioUnitType_Effect
+    AU_MAIN_TYPE kAudioUnitType_MusicEffect
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "NAM Evo needs audio input access to process guitar and bass audio."
     NEEDS_CURL TRUE

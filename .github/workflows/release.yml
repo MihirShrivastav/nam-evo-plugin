@@ -485,10 +485,10 @@ jobs:
           NAM Evo ${TAG} (macOS Apple Silicon / ARM64)
           ============================================
 
-          Audio Unit (AU — Logic Pro / GarageBand):
+          Audio Unit (AU — Logic Pro / GarageBand / MainStage):
             Copy "NAM Evo.component" into:
               ~/Library/Audio/Plug-Ins/Components/
-            (or /Library/Audio/Plug-Ins/Components/) and rescan.
+            (or /Library/Audio/Plug-Ins/Components/)
 
           VST3 Plugin:
             Copy "NAM Evo.vst3" into:
@@ -502,25 +502,45 @@ jobs:
 
           Standalone App:
             Copy "NAM Evo.app" into /Applications/ and launch.
+            On first launch, allow Microphone access when prompted (macOS classifies
+            all audio interfaces under Microphone in Privacy & Security).
 
-          macOS Gatekeeper Note (unsigned community build):
-            If macOS reports the plugin/app is damaged or from an unidentified developer,
-            clear the quarantine attribute once in Terminal:
-              xattr -cr ~/Library/Audio/Plug-Ins/Components/"NAM Evo.component"
-              xattr -cr ~/Library/Audio/Plug-Ins/VST3/"NAM Evo.vst3"
-              xattr -cr ~/Library/Audio/Plug-Ins/CLAP/"NAM Evo.clap"
-              xattr -cr /Applications/"NAM Evo.app"
+          macOS Gatekeeper & AU Cache Tips (unsigned open-source build):
+            1. If macOS says the plugin/app is damaged or from an unidentified developer,
+               clear the download quarantine attribute once in Terminal:
+                 xattr -cr ~/Library/Audio/Plug-Ins/Components/"NAM Evo.component"
+                 xattr -cr ~/Library/Audio/Plug-Ins/VST3/"NAM Evo.vst3"
+                 xattr -cr ~/Library/Audio/Plug-Ins/CLAP/"NAM Evo.clap"
+                 xattr -cr /Applications/"NAM Evo.app"
+               (For NAM Evo.app on macOS 15 Sequoia, you can also open
+               System Settings -> Privacy & Security -> Open Anyway.)
+
+            2. If Logic Pro or GarageBand does not immediately list the new or updated AU,
+               refresh macOS's Audio Unit cache in Terminal (no reboot required):
+                 killall -9 AudioComponentRegistrar
 
           Requirements:
             - macOS 11 (Big Sur) or newer on Apple Silicon (M1 / M2 / M3 / M4)
             - NAM A2, Linear, or Sequential models (.nam)
           EOF
 
-          # Ad-hoc sign all ARM64 bundles (required by Apple Silicon)
-          codesign --force --deep --sign - "build/NAMEvo_artefacts/Release/AU/NAM Evo.component"
-          codesign --force --deep --sign - "build/NAMEvo_artefacts/Release/VST3/NAM Evo.vst3"
-          codesign --force --deep --sign - "build/NAMEvo_artefacts/Release/CLAP/NAM Evo.clap"
-          codesign --force --deep --sign - "build/NAMEvo_artefacts/Release/Standalone/NAM Evo.app"
+          # Ad-hoc sign and strictly verify all ARM64 bundles (required by Apple Silicon)
+          for bundle in \
+            "build/NAMEvo_artefacts/Release/AU/NAM Evo.component" \
+            "build/NAMEvo_artefacts/Release/VST3/NAM Evo.vst3" \
+            "build/NAMEvo_artefacts/Release/CLAP/NAM Evo.clap" \
+            "build/NAMEvo_artefacts/Release/Standalone/NAM Evo.app"; do
+            codesign --force --deep --sign - "$bundle"
+            codesign --verify --deep --strict "$bundle"
+          done
+
+          # Validate the Audio Unit with Apple's official auval before packaging
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          rm -rf "$HOME/Library/Audio/Plug-Ins/Components/NAM Evo.component"
+          cp -R "build/NAMEvo_artefacts/Release/AU/NAM Evo.component" "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 1
+          auval -v aumf NmEv Mshr
 
           # Package using ditto to preserve bundle structure, symlinks, and signatures
           cp -R "build/NAMEvo_artefacts/Release/AU/NAM Evo.component" "stage_au/"
@@ -601,7 +621,7 @@ jobs:
           - **CLAP:** \`NAM-Evo-${TAG}-macOS-arm64-CLAP.zip\` — copy \`NAM Evo.clap\` into \`~/Library/Audio/Plug-Ins/CLAP/\`.
           - **Standalone:** \`NAM-Evo-${TAG}-macOS-arm64-Standalone.zip\` — copy \`NAM Evo.app\` into \`/Applications/\`.
 
-          > **macOS Gatekeeper Tip:** Unsigned community builds may need \`xattr -cr <bundle>\` once in Terminal (see \`INSTALL.txt\`).
+          > **macOS Gatekeeper & AU Cache Tips:** Community builds are ad-hoc signed. If macOS blocks a bundle on first launch, clear quarantine once in Terminal with \`xattr -cr <path-to-bundle>\` (or **System Settings -> Privacy & Security -> Open Anyway** for \`NAM Evo.app\`). If Logic Pro / GarageBand does not immediately list a new or updated AU, run \`killall -9 AudioComponentRegistrar\` (see \`INSTALL.txt\`).
 
           ### Windows x64
           - **Installer (recommended):** \`NAM-Evo-${TAG}-Windows-x64-Setup.exe\` — installs VST3, CLAP, and/or Standalone.

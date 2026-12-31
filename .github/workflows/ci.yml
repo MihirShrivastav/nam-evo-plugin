@@ -163,3 +163,21 @@ jobs:
         run: cmake --build build --parallel
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Sign & Validate macOS Bundles (codesign + auval)
+        run: |
+          for bundle in \
+            "build/NAMEvo_artefacts/Release/AU/NAM Evo.component" \
+            "build/NAMEvo_artefacts/Release/VST3/NAM Evo.vst3" \
+            "build/NAMEvo_artefacts/Release/CLAP/NAM Evo.clap" \
+            "build/NAMEvo_artefacts/Release/Standalone/NAM Evo.app"; do
+            codesign --force --deep --sign - "$bundle"
+            codesign --verify --deep --strict "$bundle"
+          done
+
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          rm -rf "$HOME/Library/Audio/Plug-Ins/Components/NAM Evo.component"
+          cp -R "build/NAMEvo_artefacts/Release/AU/NAM Evo.component" "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 1
+          auval -a | grep -i "NmEv" || true
+          auval -v aumf NmEv Mshr
