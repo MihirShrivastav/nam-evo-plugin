@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.2.4)"
+        description: "Release tag (e.g. v0.4.0)"
         required: true
-        default: "v0.2.4"
+        default: "v0.4.0"
 
 permissions:
   contents: write
@@ -45,7 +45,7 @@ jobs:
       - name: Run Tests
         run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Package Windows Archives & Installer
+      - name: Package Windows x64 Archives & Installer
         shell: pwsh
         run: |
           $tag = "${{ steps.ver.outputs.tag }}"
@@ -76,7 +76,7 @@ jobs:
           Requirements:
             - Windows 10/11 (64-bit)
             - x86-64 CPU with AVX2 and FMA
-            - NAM A2 models (.nam)
+            - NAM A2, Linear, or Sequential models (.nam)
           "@
 
           # 1. Portable VST3 zip
@@ -94,7 +94,7 @@ jobs:
           Set-Content -Path "stage_standalone\INSTALL.txt" -Value $installNote -Encoding UTF8
           Compress-Archive -Path "stage_standalone\*" -DestinationPath "dist\NAM-Evo-$tag-Windows-x64-Standalone.zip" -Force
 
-          # 3. Inno Setup Windows Installer (.exe)
+          # 4. Inno Setup Windows Installer (.exe)
           $iscc = Get-Command iscc -ErrorAction SilentlyContinue
           if (-not $iscc) {
             $candidate = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -108,13 +108,91 @@ jobs:
 
           Get-ChildItem "dist"
 
-      - name: Upload Windows Artifacts
+      - name: Upload Windows x64 Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: windows-dist
+          name: windows-x64-dist
           path: |
             dist/*.exe
             dist/*.zip
+
+  build-windows-arm64:
+    name: Build & Package Windows ARM64 (VST3 + CLAP + Standalone)
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}"
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          $clean = $tag.TrimStart('v')
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "version=$clean" >> $env:GITHUB_OUTPUT
+
+      - name: Configure
+        run: cmake -S . -B build -A ARM64 -DNAMEVO_WERROR=ON
+
+      - name: Build Release
+        run: cmake --build build --config Release --parallel
+
+      - name: Run Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package Windows ARM64 Archives
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path dist, stage_vst3, stage_clap, stage_standalone | Out-Null
+
+          $installNote = @"
+          NAM Evo $tag (Windows ARM64)
+          ============================
+
+          VST3 Plugin:
+            Copy the "NAM Evo.vst3" folder into:
+              C:\Program Files\Common Files\VST3\
+            Then rescan plugins in your ARM64 DAW.
+
+          CLAP Plugin:
+            Copy "NAM Evo.clap" into:
+              C:\Program Files\Common Files\CLAP\
+            Then rescan plugins in your ARM64 DAW.
+
+          Standalone App:
+            Run "NAM Evo.exe" directly (native ARM64 NEON + FMA).
+
+          Requirements:
+            - Windows 11 ARM64 (Snapdragon X / Oryon / ARMv8.0-A+)
+            - NAM A2, Linear, or Sequential models (.nam)
+          "@
+
+          Copy-Item -Recurse -Force "build\NAMEvo_artefacts\Release\VST3\NAM Evo.vst3" "stage_vst3\NAM Evo.vst3"
+          Set-Content -Path "stage_vst3\INSTALL.txt" -Value $installNote -Encoding UTF8
+          Compress-Archive -Path "stage_vst3\*" -DestinationPath "dist\NAM-Evo-$tag-Windows-arm64-VST3.zip" -Force
+
+          Copy-Item -Force "build\NAMEvo_artefacts\Release\CLAP\NAM Evo.clap" "stage_clap\NAM Evo.clap"
+          Set-Content -Path "stage_clap\INSTALL.txt" -Value $installNote -Encoding UTF8
+          Compress-Archive -Path "stage_clap\*" -DestinationPath "dist\NAM-Evo-$tag-Windows-arm64-CLAP.zip" -Force
+
+          Copy-Item -Force "build\NAMEvo_artefacts\Release\Standalone\NAM Evo.exe" "stage_standalone\NAM Evo.exe"
+          Set-Content -Path "stage_standalone\INSTALL.txt" -Value $installNote -Encoding UTF8
+          Compress-Archive -Path "stage_standalone\*" -DestinationPath "dist\NAM-Evo-$tag-Windows-arm64-Standalone.zip" -Force
+
+          Get-ChildItem "dist"
+
+      - name: Upload Windows ARM64 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-arm64-dist
+          path: dist/*.zip
 
   build-linux:
     name: Build & Package Linux x64 (VST3 + CLAP + LV2 + Standalone)
@@ -176,7 +254,7 @@ jobs:
       - name: Run Tests
         run: xvfb-run -a ctest --test-dir build --output-on-failure
 
-      - name: Package Linux Archives
+      - name: Package Linux x64 Archives
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
           mkdir -p dist stage_vst3 stage_clap stage_lv2 stage_standalone
@@ -208,25 +286,21 @@ jobs:
             - 64-bit Linux (glibc 2.35+ — Ubuntu 22.04+, Debian 12+, Arch, Fedora, Mint, etc.)
             - x86-64 CPU with AVX2 and FMA
             - libcurl4 (for TONE3000 cloud browser)
-            - NAM A2 models (.nam)
+            - NAM A2, Linear, or Sequential models (.nam)
           EOF
 
-          # 1. VST3 tar.gz
           cp -r "build/NAMEvo_artefacts/Release/VST3/NAM Evo.vst3" "stage_vst3/NAM Evo.vst3"
           cp INSTALL.txt stage_vst3/INSTALL.txt
           tar -czf "dist/NAM-Evo-${TAG}-Linux-x64-VST3.tar.gz" -C stage_vst3 .
 
-          # 2. CLAP tar.gz
           cp "build/NAMEvo_artefacts/Release/CLAP/NAM Evo.clap" "stage_clap/NAM Evo.clap"
           cp INSTALL.txt stage_clap/INSTALL.txt
           tar -czf "dist/NAM-Evo-${TAG}-Linux-x64-CLAP.tar.gz" -C stage_clap .
 
-          # 3. LV2 tar.gz
           cp -r "build/NAMEvo_artefacts/Release/LV2/NAM Evo.lv2" "stage_lv2/NAM Evo.lv2"
           cp INSTALL.txt stage_lv2/INSTALL.txt
           tar -czf "dist/NAM-Evo-${TAG}-Linux-x64-LV2.tar.gz" -C stage_lv2 .
 
-          # 3. Standalone tar.gz
           cp "build/NAMEvo_artefacts/Release/Standalone/NAM Evo" "stage_standalone/NAM Evo"
           chmod +x "stage_standalone/NAM Evo"
           cp INSTALL.txt stage_standalone/INSTALL.txt
@@ -234,16 +308,269 @@ jobs:
 
           ls -lh dist
 
-      - name: Upload Linux Artifacts
+      - name: Upload Linux x64 Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: linux-dist
+          name: linux-x64-dist
           path: dist/*.tar.gz
+
+  build-linux-arm64:
+    name: Build & Package Linux ARM64 (VST3 + CLAP + LV2 + Standalone)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux JUCE Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            pkg-config \
+            libasound2-dev \
+            libjack-jackd2-dev \
+            libcurl4-openssl-dev \
+            libfreetype-dev \
+            libfontconfig1-dev \
+            libx11-dev \
+            libxcomposite-dev \
+            libxcursor-dev \
+            libxext-dev \
+            libxinerama-dev \
+            libxrandr-dev \
+            libxrender-dev \
+            libgtk-3-dev \
+            xvfb
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: linux-arm64-gcc-24.04
+          max-size: 500M
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DNAMEVO_WERROR=ON
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build Release
+        run: cmake --build build --parallel
+
+      - name: Run Tests
+        run: xvfb-run -a ctest --test-dir build --output-on-failure
+
+      - name: Package Linux ARM64 Archives
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          mkdir -p dist stage_vst3 stage_clap stage_lv2 stage_standalone
+
+          sed 's/^          //' > INSTALL.txt <<EOF
+          NAM Evo ${TAG} (Linux ARM64 / AArch64)
+          =====================================
+
+          VST3 Plugin:
+            Copy "NAM Evo.vst3" into:
+              ~/.vst3/
+            Then rescan plugins in your DAW.
+
+          CLAP Plugin:
+            Copy "NAM Evo.clap" into:
+              ~/.clap/
+            Then rescan plugins in REAPER, Bitwig, Carla, or any CLAP host.
+
+          LV2 Plugin:
+            Copy "NAM Evo.lv2" into:
+              ~/.lv2/
+            Then rescan plugins in Ardour, Carla, MOD/Jalv, or any LV2 host.
+
+          Standalone App:
+            Run "./NAM Evo" directly (supports PipeWire-JACK, JACK, and ALSA).
+
+          Requirements:
+            - 64-bit ARM Linux (glibc 2.39+ — Ubuntu 24.04+, Debian Trixie, Raspberry Pi OS 64-bit, etc.)
+            - AArch64 CPU with NEON + FMA (ARMv8.0-A+: Raspberry Pi 4/5, Cortex-A, Neoverse, etc.)
+            - libcurl4 (for TONE3000 cloud browser)
+            - NAM A2, Linear, or Sequential models (.nam)
+          EOF
+
+          cp -r "build/NAMEvo_artefacts/Release/VST3/NAM Evo.vst3" "stage_vst3/NAM Evo.vst3"
+          cp INSTALL.txt stage_vst3/INSTALL.txt
+          tar -czf "dist/NAM-Evo-${TAG}-Linux-arm64-VST3.tar.gz" -C stage_vst3 .
+
+          cp "build/NAMEvo_artefacts/Release/CLAP/NAM Evo.clap" "stage_clap/NAM Evo.clap"
+          cp INSTALL.txt stage_clap/INSTALL.txt
+          tar -czf "dist/NAM-Evo-${TAG}-Linux-arm64-CLAP.tar.gz" -C stage_clap .
+
+          cp -r "build/NAMEvo_artefacts/Release/LV2/NAM Evo.lv2" "stage_lv2/NAM Evo.lv2"
+          cp INSTALL.txt stage_lv2/INSTALL.txt
+          tar -czf "dist/NAM-Evo-${TAG}-Linux-arm64-LV2.tar.gz" -C stage_lv2 .
+
+          cp "build/NAMEvo_artefacts/Release/Standalone/NAM Evo" "stage_standalone/NAM Evo"
+          chmod +x "stage_standalone/NAM Evo"
+          cp INSTALL.txt stage_standalone/INSTALL.txt
+          tar -czf "dist/NAM-Evo-${TAG}-Linux-arm64-Standalone.tar.gz" -C stage_standalone .
+
+          ls -lh dist
+
+      - name: Upload Linux ARM64 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-dist
+          path: dist/*.tar.gz
+
+  build-macos-arm64:
+    name: Build & Package macOS ARM64 (AU + VST3 + CLAP + Standalone)
+    runs-on: macos-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: macos-arm64-clang
+          max-size: 500M
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DNAMEVO_WERROR=ON
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build Release
+        run: cmake --build build --parallel
+
+      - name: Run Tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Ad-Hoc Sign & Package macOS ARM64 Archives
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          mkdir -p dist stage_au stage_vst3 stage_clap stage_standalone
+
+          sed 's/^          //' > INSTALL.txt <<EOF
+          NAM Evo ${TAG} (macOS Apple Silicon / ARM64)
+          ============================================
+
+          Audio Unit (AU — Logic Pro / GarageBand / MainStage):
+            Copy "NAM Evo.component" into:
+              ~/Library/Audio/Plug-Ins/Components/
+            (or /Library/Audio/Plug-Ins/Components/)
+
+          VST3 Plugin:
+            Copy "NAM Evo.vst3" into:
+              ~/Library/Audio/Plug-Ins/VST3/
+            (or /Library/Audio/Plug-Ins/VST3/) and rescan in your DAW.
+
+          CLAP Plugin:
+            Copy "NAM Evo.clap" into:
+              ~/Library/Audio/Plug-Ins/CLAP/
+            (or /Library/Audio/Plug-Ins/CLAP/) and rescan in REAPER, Bitwig, etc.
+
+          Standalone App:
+            Copy "NAM Evo.app" into /Applications/ and launch.
+            On first launch, allow Microphone access when prompted (macOS classifies
+            all audio interfaces under Microphone in Privacy & Security).
+
+          macOS Gatekeeper & AU Cache Tips (unsigned open-source build):
+            1. If macOS says the plugin/app is damaged or from an unidentified developer,
+               clear the download quarantine attribute once in Terminal:
+                 xattr -cr ~/Library/Audio/Plug-Ins/Components/"NAM Evo.component"
+                 xattr -cr ~/Library/Audio/Plug-Ins/VST3/"NAM Evo.vst3"
+                 xattr -cr ~/Library/Audio/Plug-Ins/CLAP/"NAM Evo.clap"
+                 xattr -cr /Applications/"NAM Evo.app"
+               (For NAM Evo.app on macOS 15 Sequoia, you can also open
+               System Settings -> Privacy & Security -> Open Anyway.)
+
+            2. If Logic Pro or GarageBand does not immediately list the new or updated AU,
+               refresh macOS's Audio Unit cache in Terminal (no reboot required):
+                 killall -9 AudioComponentRegistrar
+
+          Requirements:
+            - macOS 11 (Big Sur) or newer on Apple Silicon (M1 / M2 / M3 / M4)
+            - NAM A2, Linear, or Sequential models (.nam)
+          EOF
+
+          # Ad-hoc sign and strictly verify all ARM64 bundles (required by Apple Silicon)
+          for bundle in \
+            "build/NAMEvo_artefacts/Release/AU/NAM Evo.component" \
+            "build/NAMEvo_artefacts/Release/VST3/NAM Evo.vst3" \
+            "build/NAMEvo_artefacts/Release/CLAP/NAM Evo.clap" \
+            "build/NAMEvo_artefacts/Release/Standalone/NAM Evo.app"; do
+            codesign --force --deep --sign - "$bundle"
+            codesign --verify --deep --strict "$bundle"
+          done
+
+          # Validate the Audio Unit with Apple's official auval before packaging
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          rm -rf "$HOME/Library/Audio/Plug-Ins/Components/NAM Evo.component"
+          cp -R "build/NAMEvo_artefacts/Release/AU/NAM Evo.component" "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 1
+          auval -v aumf NmEv Mshr
+
+          # Package using ditto to preserve bundle structure, symlinks, and signatures
+          cp -R "build/NAMEvo_artefacts/Release/AU/NAM Evo.component" "stage_au/"
+          cp INSTALL.txt "stage_au/INSTALL.txt"
+          ditto -c -k --sequesterRsrc "stage_au" "dist/NAM-Evo-${TAG}-macOS-arm64-AU.zip"
+
+          cp -R "build/NAMEvo_artefacts/Release/VST3/NAM Evo.vst3" "stage_vst3/"
+          cp INSTALL.txt "stage_vst3/INSTALL.txt"
+          ditto -c -k --sequesterRsrc "stage_vst3" "dist/NAM-Evo-${TAG}-macOS-arm64-VST3.zip"
+
+          cp -R "build/NAMEvo_artefacts/Release/CLAP/NAM Evo.clap" "stage_clap/"
+          cp INSTALL.txt "stage_clap/INSTALL.txt"
+          ditto -c -k --sequesterRsrc "stage_clap" "dist/NAM-Evo-${TAG}-macOS-arm64-CLAP.zip"
+
+          cp -R "build/NAMEvo_artefacts/Release/Standalone/NAM Evo.app" "stage_standalone/"
+          cp INSTALL.txt "stage_standalone/INSTALL.txt"
+          ditto -c -k --sequesterRsrc "stage_standalone" "dist/NAM-Evo-${TAG}-macOS-arm64-Standalone.zip"
+
+          ls -lh dist
+
+      - name: Upload macOS ARM64 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-dist
+          path: dist/*.zip
 
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: [build-windows, build-linux]
+    needs: [build-windows, build-windows-arm64, build-linux, build-linux-arm64, build-macos-arm64]
 
     steps:
       - uses: actions/checkout@v4
@@ -288,23 +615,42 @@ jobs:
             sed 's/^          //' <<EOF
           ## Downloads
 
+          ### macOS Apple Silicon (ARM64 — M1 / M2 / M3 / M4)
+          - **Audio Unit (AU):** \`NAM-Evo-${TAG}-macOS-arm64-AU.zip\` — copy \`NAM Evo.component\` into \`~/Library/Audio/Plug-Ins/Components/\`.
+          - **VST3:** \`NAM-Evo-${TAG}-macOS-arm64-VST3.zip\` — copy \`NAM Evo.vst3\` into \`~/Library/Audio/Plug-Ins/VST3/\`.
+          - **CLAP:** \`NAM-Evo-${TAG}-macOS-arm64-CLAP.zip\` — copy \`NAM Evo.clap\` into \`~/Library/Audio/Plug-Ins/CLAP/\`.
+          - **Standalone:** \`NAM-Evo-${TAG}-macOS-arm64-Standalone.zip\` — copy \`NAM Evo.app\` into \`/Applications/\`.
+
+          > **macOS Gatekeeper & AU Cache Tips:** Community builds are ad-hoc signed. If macOS blocks a bundle on first launch, clear quarantine once in Terminal with \`xattr -cr <path-to-bundle>\` (or **System Settings -> Privacy & Security -> Open Anyway** for \`NAM Evo.app\`). If Logic Pro / GarageBand does not immediately list a new or updated AU, run \`killall -9 AudioComponentRegistrar\` (see \`INSTALL.txt\`).
+
           ### Windows x64
-          - **Installer (recommended):** \`NAM-Evo-${TAG}-Windows-x64-Setup.exe\` — installs the VST3 plugin, CLAP plugin, and/or Standalone app.
+          - **Installer (recommended):** \`NAM-Evo-${TAG}-Windows-x64-Setup.exe\` — installs VST3, CLAP, and/or Standalone.
           - **Portable VST3:** \`NAM-Evo-${TAG}-Windows-x64-VST3.zip\` — unzip \`NAM Evo.vst3\` into \`C:\Program Files\Common Files\VST3\\\`.
           - **Portable CLAP:** \`NAM-Evo-${TAG}-Windows-x64-CLAP.zip\` — unzip \`NAM Evo.clap\` into \`C:\Program Files\Common Files\CLAP\\\`.
           - **Portable Standalone:** \`NAM-Evo-${TAG}-Windows-x64-Standalone.zip\` — unzip and run \`NAM Evo.exe\` directly.
 
           > **Ableton Live HiDPI Tip (Windows):** Right-click **NAM Evo** in Ableton's plugin browser and uncheck **Auto-Scale Plugin Window** for crisp native laptop DPI scaling.
 
+          ### Windows ARM64 (Snapdragon / Oryon)
+          - **Portable VST3:** \`NAM-Evo-${TAG}-Windows-arm64-VST3.zip\`
+          - **Portable CLAP:** \`NAM-Evo-${TAG}-Windows-arm64-CLAP.zip\`
+          - **Portable Standalone:** \`NAM-Evo-${TAG}-Windows-arm64-Standalone.zip\`
+
           ### Linux x64 (Ubuntu 22.04+ / Debian 12+ / Arch / Fedora)
           - **VST3:** \`NAM-Evo-${TAG}-Linux-x64-VST3.tar.gz\` — extract \`NAM Evo.vst3\` into \`~/.vst3/\`.
           - **CLAP:** \`NAM-Evo-${TAG}-Linux-x64-CLAP.tar.gz\` — extract \`NAM Evo.clap\` into \`~/.clap/\`.
           - **LV2:** \`NAM-Evo-${TAG}-Linux-x64-LV2.tar.gz\` — extract \`NAM Evo.lv2\` into \`~/.lv2/\`.
-          - **Standalone:** \`NAM-Evo-${TAG}-Linux-x64-Standalone.tar.gz\` — extract and run \`./NAM Evo\` (supports PipeWire-JACK, JACK, and ALSA).
+          - **Standalone:** \`NAM-Evo-${TAG}-Linux-x64-Standalone.tar.gz\` — extract and run \`./NAM Evo\` (PipeWire-JACK, JACK, ALSA).
+
+          ### Linux ARM64 (Raspberry Pi 4/5, Ubuntu 24.04 ARM, ARM Modellers)
+          - **VST3:** \`NAM-Evo-${TAG}-Linux-arm64-VST3.tar.gz\`
+          - **CLAP:** \`NAM-Evo-${TAG}-Linux-arm64-CLAP.tar.gz\`
+          - **LV2:** \`NAM-Evo-${TAG}-Linux-arm64-LV2.tar.gz\`
+          - **Standalone:** \`NAM-Evo-${TAG}-Linux-arm64-Standalone.tar.gz\`
 
           ### Requirements
-          - Windows 10/11 (64-bit) or Linux x64 (glibc 2.35+) with an **x86-64 AVX2 + FMA** CPU
-          - **NAM A2** models (\`.nam\`)
+          - **x86-64** CPU with AVX2 + FMA (Windows 10/11 or Linux x64), **or ARM64 / AArch64** CPU with NEON + FMA (macOS 11+ Apple Silicon, Linux ARM64, Windows 11 ARM64)
+          - **NAM A2**, **Linear**, or **Sequential** models (\`.nam\`)
           EOF
           } > dist/release_notes.md
 

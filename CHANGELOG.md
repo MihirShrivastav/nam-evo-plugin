@@ -2,6 +2,21 @@
 
 All notable changes to **NAM Evo** are documented in this file.
 
+## [0.4.0] - 2026-12-30
+
+### Added
+- **Native ARM64 / AArch64 Builds Across macOS, Linux, and Windows:**
+  - **macOS Apple Silicon (ARM64 — M1/M2/M3/M4, macOS 11+):** Native **Audio Unit (`NAM Evo.component`)** for Logic Pro / GarageBand alongside **VST3**, **CLAP**, and **Standalone (`NAM Evo.app`)**, ad-hoc signed with audio-input permission prompts enabled.
+  - **Linux ARM64 (AArch64):** Native **VST3**, **CLAP**, **LV2**, and **Standalone** builds for Raspberry Pi 4/5, Ubuntu 24.04 ARM, and ARM-based modellers.
+  - **Windows ARM64:** Native **VST3**, **CLAP**, and **Standalone** builds for Snapdragon X / Oryon Windows 11 ARM64 systems.
+
+### Performance
+- **Upgraded to [`namturbo v1.5.0`](https://github.com/MihirShrivastav/nam-turbo-runtime/releases/tag/v1.5.0) (`nam-turbo-runtime`):**
+  - Hand-tuned **AArch64 NEON + FMA** engines for A2-Full (channel-major 16-chain FMA, fused `1x1` residual, zero-reduction 32-frame head), A2-Lite (32-frame NEON tiles), Direct FIR, HalfBand 2x/4x oversampling, and vectorized Radix-4 RFFT.
+  - **Apple Silicon:** **2.6x-3.0x faster** than NAM Core `v0.7.0` on A2-Full (`19.7 us` / 68x RT at buf 64) and **2.2x-2.4x faster** on A2-Lite (`3.4-3.5 us` / 381x-395x RT at buf 64); **4x oversampling** runs at `78.9 us` (16.9x RT) Full / `15.3 us` (87.4x RT) Lite.
+  - **Linux ARM64 (Neoverse N2):** **2.0x-2.7x faster** on A2-Full and **2.1x-3.1x faster** on A2-Lite.
+  - **Audio-thread polish:** Single `FPCR`/`MXCSR` denormal guard per callback and vectorized `memcpy` swap history ring across both x86-64 and ARM64.
+
 ## [0.3.0] - 2026-12-21
 
 ### Added

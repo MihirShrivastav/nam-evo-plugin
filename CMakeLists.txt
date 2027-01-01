@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(NAMEvo VERSION 0.3.0 LANGUAGES C CXX)
+if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS deployment version")
+endif()
+
+project(NAMEvo VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
@@ -20,10 +24,12 @@ option(NAMEVO_BUILD_SNAPSHOT_TOOL "Build optional UI screenshot generator tool" 
 include(FetchContent)
 
 # -------------------------------------------------------------------------------------------------
-# Dependency 1: namturbo (local sibling checkout if present, otherwise FetchContent pinned v1.4.0)
+# Dependency 1: namturbo (local sibling checkout if present, otherwise FetchContent pinned v1.5.0)
 # -------------------------------------------------------------------------------------------------
-set(NAMTURBO_DIR "" CACHE PATH "Optional path to a local nam-runtime-x86-turbo checkout")
-if(NOT NAMTURBO_DIR AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../nam-runtime-x86-turbo/CMakeLists.txt")
+set(NAMTURBO_DIR "" CACHE PATH "Optional path to a local nam-turbo-runtime checkout")
+if(NOT NAMTURBO_DIR AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../nam-turbo-runtime/CMakeLists.txt")
+  set(NAMTURBO_DIR "${CMAKE_CURRENT_LIST_DIR}/../nam-turbo-runtime")
+elseif(NOT NAMTURBO_DIR AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../nam-runtime-x86-turbo/CMakeLists.txt")
   set(NAMTURBO_DIR "${CMAKE_CURRENT_LIST_DIR}/../nam-runtime-x86-turbo")
 endif()
 
@@ -31,11 +37,11 @@ if(NAMTURBO_DIR)
   message(STATUS "NAM Evo: using local namturbo at ${NAMTURBO_DIR}")
   add_subdirectory("${NAMTURBO_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/namturbo-build" EXCLUDE_FROM_ALL)
 else()
-  message(STATUS "NAM Evo: fetching namturbo v1.4.0 via FetchContent")
+  message(STATUS "NAM Evo: fetching namturbo v1.5.0 via FetchContent")
   FetchContent_Declare(
     namturbo
-    GIT_REPOSITORY https://github.com/MihirShrivastav/nam-runtime-x86-turbo.git
-    GIT_TAG v1.4.0
+    GIT_REPOSITORY https://github.com/MihirShrivastav/nam-turbo-runtime.git
+    GIT_TAG v1.5.0
     GIT_SHALLOW TRUE
   )
   FetchContent_MakeAvailable(namturbo)
@@ -196,7 +202,9 @@ if(NAMEVO_BUILD_PLUGIN)
   )
 
   set(NAMEVO_PLUGIN_FORMATS VST3 Standalone)
-  if(UNIX AND NOT APPLE)
+  if(APPLE)
+    list(APPEND NAMEVO_PLUGIN_FORMATS AU)
+  elseif(UNIX)
     list(APPEND NAMEVO_PLUGIN_FORMATS LV2)
   endif()
 
@@ -204,6 +212,9 @@ if(NAMEVO_BUILD_PLUGIN)
     COMPANY_NAME "Mihir Shrivastava"
     BUNDLE_ID "com.mihirshrivastava.namevo"
     LV2URI "https://github.com/MihirShrivastav/nam-evo-plugin"
+    AU_MAIN_TYPE kAudioUnitType_MusicEffect
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "NAM Evo needs audio input access to process guitar and bass audio."
     NEEDS_CURL TRUE
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT TRUE

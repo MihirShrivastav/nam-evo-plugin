@@ -842,23 +842,31 @@ public:
       }
     }
 
-    std::unique_ptr<juce::XmlElement> saved_audio;
+    juce::String saved_audio_xml;
     if (settings_)
-      saved_audio = settings_->getXmlValue("audioSetup");
-
-    const auto err = device_manager_.initialise(2, 2, saved_audio.get(), true);
-    if (err.isNotEmpty())
-      device_manager_.initialiseWithDefaultDevices(2, 2);
-
-    player_.setProcessor(processor_.get());
-    device_manager_.addAudioCallback(&player_);
-    device_manager_.addMidiInputDeviceCallback({}, &player_);
-
-    // Enable available MIDI inputs by default on first launch (if no saved setup existed).
-    if (!saved_audio)
     {
-      for (const auto& d : juce::MidiInput::getAvailableDevices())
-        device_manager_.setMidiInputDeviceEnabled(d.identifier, true);
+      if (auto saved_audio = settings_->getXmlValue("audioSetup"))
+        saved_audio_xml = saved_audio->toString();
+    }
+
+    if (juce::RuntimePermissions::isRequired(juce::RuntimePermissions::recordAudio)
+        && !juce::RuntimePermissions::isGranted(juce::RuntimePermissions::recordAudio))
+    {
+      juce::Component::SafePointer<NamEvoStandaloneWindow> safe_this(this);
+      juce::RuntimePermissions::request(
+          juce::RuntimePermissions::recordAudio,
+          [safe_this, saved_audio_xml](bool granted)
+          {
+            juce::MessageManager::callAsync([safe_this, saved_audio_xml, granted]
+            {
+              if (safe_this != nullptr)
+                safe_this->init_audio_devices(granted, saved_audio_xml);
+            });
+          });
+    }
+    else
+    {
+      init_audio_devices(true, saved_audio_xml);
     }
 
     if (auto* raw_ed = processor_->createEditorAndMakeActive())
@@ -941,6 +949,29 @@ public:
   }
 
 private:
+  void init_audio_devices(bool enable_input, const juce::String& saved_audio_xml)
+  {
+    const int num_ins = enable_input ? 2 : 0;
+    std::unique_ptr<juce::XmlElement> saved_audio;
+    if (saved_audio_xml.isNotEmpty())
+      saved_audio = juce::parseXML(saved_audio_xml);
+
+    const auto err = device_manager_.initialise(num_ins, 2, saved_audio.get(), true);
+    if (err.isNotEmpty())
+      device_manager_.initialiseWithDefaultDevices(num_ins, 2);
+
+    player_.setProcessor(processor_.get());
+    device_manager_.addAudioCallback(&player_);
+    device_manager_.addMidiInputDeviceCallback({}, &player_);
+
+    // Enable available MIDI inputs by default on first launch (if no saved setup existed).
+    if (!saved_audio)
+    {
+      for (const auto& d : juce::MidiInput::getAvailableDevices())
+        device_manager_.setMidiInputDeviceEnabled(d.identifier, true);
+    }
+  }
+
   juce::PropertiesFile* settings_ = nullptr;
   juce::AudioDeviceManager device_manager_;
   juce::AudioProcessorPlayer player_;
